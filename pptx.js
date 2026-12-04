@@ -111,7 +111,7 @@
     return zip(files);
   }
 
-  const SheetPPTX = { build };
+  const SheetPPTX = { build, zip };
   if (typeof module !== 'undefined' && module.exports) module.exports = SheetPPTX;
   else root.SheetPPTX = SheetPPTX;
 })(typeof self !== 'undefined' ? self : this);

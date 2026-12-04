@@ -330,7 +330,7 @@
     });
     st.done = new Array(n).fill(false);
     $('count').textContent = n ? `${n}장` : '';
-    $('save').disabled = !n;
+    $('save').disabled = $('savePng').disabled = !n;
     if (!n) say(scripted ? '가사의 줄을 악보에서 하나도 찾지 못했습니다.' : '넣을 마디가 없습니다.'); else report();
     paint(epoch);
   }
@@ -431,29 +431,33 @@
     }
   }
 
-  /* ---------- PPTX 받기 ---------- */
-  async function save() {
+  /* ---------- 받기: PPTX 또는 PNG ---------- */
+  const TYPES = { pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', png: 'image/png', zip: 'application/zip' };
+  // kind가 'png'면 장마다 투명 PNG로 받는다(한 장이면 그 그림 하나, 여러 장이면 ZIP 한 개). 아니면 PPTX
+  async function save(kind) {
     if (!st.plan || !st.list || !st.list.length) return;
-    const epoch = st.epoch;
-    $('save').disabled = true; say('PPT를 만드는 중입니다.');
-    while (st.done.some(d => !d)) { await new Promise(r => setTimeout(r, 80)); if (epoch !== st.epoch) { $('save').disabled = false; return; } }
+    const epoch = st.epoch, what = kind === 'png' ? 'PNG' : 'PPT';
+    const lock = on => { $('save').disabled = $('savePng').disabled = on; };
+    lock(true); say(`${what}를 만드는 중입니다.`);
+    while (st.done.some(d => !d)) { await new Promise(r => setTimeout(r, 80)); if (epoch !== st.epoch) { lock(false); return; } }
     const pngs = [];
     for (const fig of $('out').children) {
       const blob = await new Promise(r => fig.querySelector('canvas').toBlob(r, 'image/png'));
       pngs.push(new Uint8Array(await blob.arrayBuffer()));
     }
-    const name = (st.title.trim().replace(/[\\/:*?"<>|]/g, ' ') || '악보') + ' Wide.pptx';
+    const base = st.title.trim().replace(/[\\/:*?"<>|]/g, ' ') || '악보';
     try {
-      await deliver(SheetPPTX.build(pngs, { bg: st.bg === '#000000' ? '000000' : 'FFFFFF' }), name);
-      say(`${pngs.length}장을 PPT로 받았습니다.`);
+      if (kind !== 'png') await deliver(SheetPPTX.build(pngs, { bg: st.bg === '#000000' ? '000000' : 'FFFFFF' }), base + ' Wide.pptx', TYPES.pptx);
+      else if (pngs.length === 1) await deliver(pngs[0], base + '.png', TYPES.png);
+      else await deliver(SheetPPTX.zip(pngs.map((data, i) => ({ name: `${base} ${String(i + 1).padStart(2, '0')}.png`, data }))), base + ' PNG.zip', TYPES.zip);
+      say(`${pngs.length}장을 ${what}로 받았습니다.`);
     } catch (e) {
-      say(e && e.code === 'declined' ? '받기를 취소했습니다.' : 'PPT를 받지 못했습니다.');
+      say(e && e.code === 'declined' ? '받기를 취소했습니다.' : `${what}를 받지 못했습니다.`);
     }
-    $('save').disabled = false;
+    lock(false);
   }
   // 파일 건네기: 아티팩트 안에서는 그쪽의 받기 창으로, 그 밖에서는 브라우저 내려받기로
-  async function deliver(bytes, name) {
-    const type = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  async function deliver(bytes, name, type) {
     let dl = null;
     if (window.claude && typeof window.claude.use === 'function') { try { dl = await window.claude.use('downloads'); } catch (e) { dl = null; } }
     if (dl) { await dl.save({ filename: name, data: new Blob([bytes], { type }) }); return; }
@@ -499,5 +503,6 @@
   let typing = 0;
   $('titleIn').oninput = e => { st.title = e.target.value; clearTimeout(typing); typing = setTimeout(replan, 350); };
   $('lyricIn').oninput = e => { st.text = e.target.value; clearTimeout(typing); typing = setTimeout(() => { replan(); caret(); }, 350); };
-  $('save').onclick = save;
+  $('save').onclick = () => save('pptx');
+  $('savePng').onclick = () => save('png');
 })();

@@ -23,12 +23,12 @@
 |---|---|
 | `index.html` `style.css` `app.js` | 악보 미리 듣기 페이지(악보 그리기, 재생, 고치기). `style.css`의 색과 위 띠·아래 막대는 두 페이지가 함께 씁니다 |
 | `export.js` | MusicXML·MIDI 내보내기 |
-| `slides.html` `slides.css` `slides.js` | 악보 PPT 만들기(오려 쓰기) 페이지(가사 대본, 줄의 구간 고치기, 장 미리보기, PPT 받기) |
+| `slides.html` `slides.css` `slides.js` | 악보 PPT 만들기(오려 쓰기) 페이지(가사 대본, 줄의 구간 고치기, 장 미리보기, PPT 받기, PNG 받기) |
 | `beat.js` | 음원의 빠르기와 첫 박 찾기(온셋의 줄에 고른 간격의 박 격자를 대어 본다). 화면 없이도 돕니다 |
 | `pages.js` `pdf/` | 여러 쪽 악보를 한 장으로 잇기(PDF의 쪽 그리기, 쪽 번호 지우기, 여백 다듬기)와 PDF를 그리는 pdf.js. `pdf/`의 파일은 받아 온 것이라 고치지 않습니다 |
 | `lyrics.js` `ocr/` | 오려 쓰기의 가사 읽기와 그 글자 인식 엔진(Tesseract.js, 한글 자료). `ocr/`의 파일은 받아 온 것이라 고치지 않습니다 |
 | `cut.js` | 오려 쓰기의 계산(단·마디·가사 글자 자리 읽기, 대본의 초안 짜기, 대본의 줄을 악보에서 찾기, 줄과 장 짜기, 장 그리기). 화면 없이도 돕니다 |
-| `pptx.js` | 장 그림들을 PPTX로 묶기(ZIP과 OOXML을 직접 씀) |
+| `pptx.js` | 장 그림들을 PPTX로 묶기(ZIP과 OOXML을 직접 씀). PNG 받기도 여기의 ZIP 묶기를 씁니다 |
 | `omr.js` | 악보 인식 엔진. `engine/src`를 이어 붙여 만든 파일이므로 직접 고치지 않습니다 |
 | `engine/src/` | 엔진 소스 네 토막(전처리 → 기호 찾기 → 악보 엮기 → 내보내는 이름) |
 | `engine/build.mjs` | 소스를 `omr.js`로 합치는 스크립트 |
@@ -127,7 +127,8 @@ const res = OMR.recognize({ width: png.width, height: png.height, data: png.data
 - 받는 PPT의 슬라이드 바탕은 위 띠에서 고른 흰색이나 검은색 단색이고, 그 위에 투명 PNG 한 장이 놓입니다. `흰 악보`를 켜면 바탕이 검은색으로, 끄면 흰색으로 함께 바뀝니다
 - 장은 1920×1080 투명 PNG입니다. 위쪽 16.7%는 제목 자리로 비워 두고, 제목은 첫 장에만 넣습니다
 - 한 줄 오선 악보만 다룹니다. 묶인 여러 오선(피아노·합창)은 아직 오리지 않습니다
-- PPT 받기는 브라우저 내려받기를 씁니다. Claude 아티팩트 안에서 열면 그쪽의 받기 창(`downloads`)을 씁니다
+- PNG 받기는 장마다 1920×1080 투명 PNG를 줍니다(슬라이드 바탕색은 들어가지 않습니다). 한 장이면 `제목.png`, 여러 장이면 `제목 PNG.zip` 안에 `제목 01.png`부터 들어갑니다
+- PPT 받기와 PNG 받기는 브라우저 내려받기를 씁니다. Claude 아티팩트 안에서 열면 그쪽의 받기 창(`downloads`)을 씁니다
 
 Node에서 계산만 쓰려면:
 
@@ -186,7 +187,7 @@ node pagetest/chips.mjs 그림.png   # 미리 듣기 페이지 시험(원본 같
 node cuttest.cjs 그림.png 폴더  # 오려 쓰기: 장 그림을 PNG로 떠 보기
 node pagetest/mr.mjs                # 성부 머리말과 음원 시험(딸깍 소리 음원을 만들어 빠르기 재기, 시작 옮기기, 같이 틀기)
 node pagetest/pdf.mjs 그림.png      # 여러 쪽 시험(그림을 두 쪽 PDF로 만들어 두 페이지에서 읽기, 8쪽에서 끊기, 열 수 없는 PDF)
-node pagetest/slides.mjs 그림.png   # 오려 쓰기 페이지 시험(장 만들기, 조작, PPT 받기)
+node pagetest/slides.mjs 그림.png   # 오려 쓰기 페이지 시험(장 만들기, 조작, PPT 받기, PNG 받기)
 node pagetest/script.mjs 그림.png 폴더   # 오려 쓰기 페이지 시험(가사 대본: 줄 고르기, 구간 끌기, 못 찾은 줄 잡기, 장 옮기기. 장을 PNG로 떠 둔다)
 ```
 

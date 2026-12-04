@@ -40,6 +40,19 @@ for (const [name, w, h] of [['wide', 1280, 860], ['phone', 390, 800]]) {
     const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#save')]);
     await dl.saveAs(outFile);
     console.log('  받은 파일', dl.suggestedFilename(), fs.statSync(outFile).size, '바이트');
+    // PNG 받기: 여러 장이면 ZIP 한 개에 장마다 1920×1080 PNG
+    const [dz] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#savePng')]);
+    const zipFile = outFile.replace(/\.pptx$/, '') + '-png.zip';
+    await dz.saveAs(zipFile);
+    const z = fs.readFileSync(zipFile), names = [], sizes = [];
+    for (let o = 0; o + 30 < z.length && z.readUInt32LE(o) === 0x04034b50;) {
+      const n = z.readUInt16LE(o + 26), len = z.readUInt32LE(o + 18), at = o + 30 + n;
+      names.push(z.toString('utf8', o + 30, at));
+      sizes.push(z.readUInt32BE(at + 16) + '×' + z.readUInt32BE(at + 20) + (z[at + 25] === 6 ? ' 투명' : ' 불투명'));
+      o = at + len;
+    }
+    const slides = await page.locator('#out .slide').count();
+    console.log('  PNG 받기', dz.suggestedFilename(), names.length === slides && names[0] === '시험 제목 01.png' && sizes.every(v => v === '1920×1080 투명') ? '통과' : '실패', `${names.length}장`, names[0], sizes[0], await page.evaluate(() => document.getElementById('msg').textContent));
     // 첫 장에 제목 획이 있는지(제목 자리의 불투명 화소 수)
     const ink = await page.evaluate(() => { const c = document.querySelector('#out .slide canvas'); const d = c.getContext('2d').getImageData(0, 0, c.width, 170).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 128) n++; return n; });
     console.log('  제목 자리 화소', ink);
