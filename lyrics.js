@@ -26,25 +26,43 @@
     return worker;
   }
 
-  // 원본의 가로 [x0,x1], 가사 줄 r을 흰 여백을 둘러 잘라 낸 캔버스
-  function crop(model, x0, x1, r) {
+  // 원본의 가로 [x0,x1], 가사 줄 r을 흰 여백을 둘러 잘라 낸 캔버스. k배로 키울 수 있다
+  function crop(model, x0, x1, r, k) {
     const { W, H, g0 } = model, pad = 20;
     const xa = Math.max(0, x0), xb = Math.min(W - 1, x1), ya = Math.max(0, r[0] - 2), yb = Math.min(H - 1, r[1] + 2);
     const w = xb - xa + 1, h = yb - ya + 1;
-    const cv = document.createElement('canvas');
-    cv.width = w + 2 * pad; cv.height = h + 2 * pad;
-    const ctx = cv.getContext('2d');
-    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
-    const img = ctx.createImageData(w, h), d = img.data;
+    const one = document.createElement('canvas');
+    one.width = w; one.height = h;
+    const c1 = one.getContext('2d'), img = c1.createImageData(w, h), d = img.data;
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const v = g0[(ya + y) * W + xa + x], o = (y * w + x) * 4;
       d[o] = d[o + 1] = d[o + 2] = v; d[o + 3] = 255;
     }
-    ctx.putImageData(img, pad, pad);
+    c1.putImageData(img, 0, 0);
+    const kw = Math.round(w * (k || 1)), kh = Math.round(h * (k || 1));
+    const cv = document.createElement('canvas');
+    cv.width = kw + 2 * pad; cv.height = kh + 2 * pad;
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(one, pad, pad, kw, kh);
     return cv;
   }
 
-  // 이 브라우저 안에서 읽기: 덩이마다 읽고, 글자 수가 다르면 한 자씩 잘라 다시 읽는다
+  /* 같은 덩이를 크기를 달리해 읽은 것들(got: [{ t 글자, c 믿음 정도 }]) 가운데 하나를 고른다.
+     작은 글자는 크기에 따라 한 번은 못 읽거나 달리 읽는 일이 있어서다. 글자 수가 맞는 것 가운데 가장 여러 번 나온 것을 고르고,
+     읽은 것들이 서로 달랐거나 믿음 정도가 낮으면 sure를 거짓으로 돌려준다 */
+  const SCALES = [1, 1.5, 1.25], LOW = 75;
+  function choose(got, n) {
+    const some = got.filter(g => g.t), fit = some.filter(g => [...g.t].length === n), pool = fit.length ? fit : some;
+    const tally = new Map();
+    for (const g of pool) { const e = tally.get(g.t) || { n: 0, c: 0 }; e.n++; e.c = Math.max(e.c, g.c); tally.set(g.t, e); }
+    let best = { t: '', c: 0 }, top = -1;
+    for (const [t, e] of tally) if (e.n > top || (e.n === top && e.c > best.c)) { best = { t, c: e.c }; top = e.n; }
+    return { t: best.t, sure: !!best.t && some.every(g => g.t === best.t) && best.c >= LOW };
+  }
+
+  // 이 브라우저 안에서 읽기: 덩이마다 세 가지 크기로 읽어 고르고, 글자 수가 다르면 한 자씩 잘라 다시 읽는다
   async function readLocal(model, onProgress) {
     const w = await engine();
     const jobs = [];
@@ -52,12 +70,13 @@
     await w.setParameters({ tessedit_pageseg_mode: '7' });
     const again = [];
     for (let i = 0; i < jobs.length; i++) {
-      const { b, r } = jobs[i];
-      const got = clean((await w.recognize(crop(model, b.a - 2, b.b + 2, r))).data.text), chars = [...got];
+      const { b, r } = jobs[i], got = [];
+      for (const k of SCALES) { const d = (await w.recognize(crop(model, b.a - 2, b.b + 2, r, k))).data; got.push({ t: clean(d.text), c: d.confidence }); }
+      const pick = choose(got, b.n), chars = [...pick.t];
       b.unsure = false;
       // 한글만 나왔는데 글자 수가 다르면 다시 읽는다. 로마자·숫자가 섞인 덩이는 글자 수로 따지지 않는다
       if (chars.length && chars.every(isHangul) && chars.length !== b.n) again.push(jobs[i]);
-      else { b.text = got; b.unsure = !got; }
+      else { b.text = pick.t; b.unsure = !pick.sure; }
       if (onProgress) onProgress(i + 1, jobs.length);
     }
     if (again.length) {

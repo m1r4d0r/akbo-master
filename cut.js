@@ -311,6 +311,14 @@
             if (end - x + 1 >= low && mid >= 0.36 * tall && mid <= 0.6 * tall) dashes.push([x, end]);
             x = end;
           }
+          // 붙임표 바로 뒤에 글자 하나가 못 되는 좁은 조각이 틈 없이 붙어 있으면 붙임표가 아니라 글자의 획이다
+          // (나·니에서 ㄴ의 바닥 획 뒤에 세로 모음이 붙은 꼴). 그런 것은 떼어 내지 않는다
+          for (let k = dashes.length - 1; k >= 0; k--) {
+            const stop = k + 1 < dashes.length ? dashes[k + 1][0] - 1 : j.b, from = dashes[k][1] + 1;
+            let to = stop;
+            while (to >= from && !cols[to - s.xL]) to--;
+            if (from <= to && cols[from - s.xL] && to - from + 1 < 0.5 * rowH) dashes.splice(k, 1);
+          }
           const whole = dashes.length === 1 && dashes[0][0] === j.a && dashes[0][1] === j.b;
           let a = j.a;
           for (const d of whole ? [] : dashes) {
@@ -437,7 +445,8 @@
 
     // 음표 자리(단마다, 왼쪽부터): 줄을 음표 사이에서 바꾸는 데 쓴다. tied: 붙임줄로 앞 음에서 이어 받는 음.
     // held는 그 이어 받는 음들의 자리로, 새로 쓰는 가사에서 그 밑에 붙임표를 넣는다
-    for (const s of systems) { s.notes = []; s.held = []; }
+    // heads는 머리 하나하나의 가로 자리(겹음의 머리도 모두)로, 줄을 늘일 때 머리가 있는 열을 가려내는 데 쓴다
+    for (const s of systems) { s.notes = []; s.held = []; s.heads = []; }
     for (const part of (score && score.parts) || []) for (const bar of part.bars) for (const e of bar._events || []) {
       if (e.type !== 'note' || !e.heads || !e.heads.length) continue;
       const h = e.heads[0];
@@ -445,6 +454,7 @@
       for (const s of systems) { const v = Math.abs(h.y - (s.top + s.bottom) / 2); if (v < d) { d = v; best = s; } }
       if (!best || d > 6 * SP) continue;
       best.notes.push({ x: Math.round(h.x), tied: !!e.tiedIn });
+      for (const q of e.heads) best.heads.push(Math.round(q.x));
       if (e.tiedIn) best.held.push(Math.round(h.x));
     }
     for (const s of systems) s.notes.sort((a, b) => a.x - b.x);
@@ -898,12 +908,22 @@
         });
       }
     }
-    // 바탕 열 i가 왼쪽 열과 똑같이 생겼는지(겹쳐 놓아도 모양이 달라지지 않는 열)
+    // 바탕 열 i를 겹쳐 놓아도 되는지: 왼쪽 열과 똑같이 생겼고, 가로대나 붙임줄처럼 얇게 누운 획만 지나는 열.
+    // 머리나 임시표가 있는 열은 흐린 그림에서 이웃 열과 똑같이 생겼어도 겹치면 옆으로 퍼져 보이므로 뺀다:
+    // 읽어 낸 머리 가까이의 열, 그리고 세로로 길게 이어진 획이 있는 열
+    const TALL = 0.72 * SP, NEAR = 0.6 * SP;
     const alike = i => {
       if (bx[i] < 0 || bx[i - 1] < 0 || bs[i] !== bs[i - 1]) return false;
       const g = ln.segs[bs[i]];
       if (g.fixed) return false;
-      for (let y = g.ya; y <= g.yb; y++) { const o = y * W + bx[i]; if (sym[o] !== sym[o - 1]) return false; }
+      for (const hx of systems[g.sys].heads) if (Math.abs(hx - bx[i]) <= NEAR) return false;
+      let run = 0;
+      for (let y = g.ya; y <= g.yb; y++) {
+        const o = y * W + bx[i];
+        if (sym[o] !== sym[o - 1]) return false;
+        run = sym[o] ? run + 1 : 0;
+        if (run > TALL) return false;
+      }
       return true;
     };
     // 덩이 가운데에서 다음 덩이 가운데까지를 한 구간으로 보고, 구간마다 필요한 너비를 맞춘다
