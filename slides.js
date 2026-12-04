@@ -7,8 +7,9 @@
   const $ = id => document.getElementById(id);
   const { OUT_W, OUT_H } = SheetCut;
   // pins: 사람이 잡아 준 구간(줄 이름표 → { from, to }), sel: 고른 줄의 이름표, pick: 구간을 잡는 중에 먼저 누른 글자 자리,
-  // cap: 쪽이 많아 뒤쪽을 읽지 않았을 때 그 알림
-  const st = { model: null, lines: 2, lyric: 1.6, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '' };
+  // cap: 쪽이 많아 뒤쪽을 읽지 않았을 때 그 알림,
+  // staff: 오선 크기(1이 가장 큰 것, 가사 글자의 크기는 따라 줄지 않는다), shift: 줄 전체를 위아래로 옮긴 만큼(1080 높이에서의 화소, 아래가 +)
+  const st = { model: null, lines: 2, lyric: 1.6, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '' };
   const say = t => { $('msg').textContent = t || ''; };
   const HINT = '가사 칸의 한 줄이 악보 한 줄, 빈 줄이 장을 바꾸는 자리입니다. 줄을 고르면 원본에 그 구간이 보입니다.';
   const hint = () => st.cap + HINT;
@@ -44,6 +45,8 @@
     if (R.error) { say(R.error); return; }
     const model = SheetCut.read(R._A, OMR, R);
     if (!model.bars.length) { say('마디를 찾지 못했습니다.'); return; }
+    // 다른 악보를 열면 앞 악보의 제목은 지운다
+    if (st.model) { st.title = ''; $('titleIn').value = ''; }
     st.model = model; st.cap = cap; st.text = ''; st.pins = {}; st.moves = {}; st.sel = null; st.pick = null; $('lyricIn').value = '';
     drawPage();
     $('empty').hidden = true; $('stage').hidden = false;
@@ -64,8 +67,15 @@
       return;
     }
     if (model !== st.model) return;
+    // 제목 칸이 비어 있으면 악보 위쪽의 제목을 읽어 넣는다(못 읽으면 비워 둔다)
+    if (!st.title.trim()) {
+      let t = '';
+      try { t = await SheetLyrics.title(model); } catch (e) { t = ''; }
+      if (model !== st.model) return;
+      if (t && !st.title.trim()) { st.title = t; $('titleIn').value = t; }
+    }
     // 읽는 동안 가사 칸에 직접 쓴 글이 있으면 그 글을 둔다
-    if (!st.text.trim()) { const keep = sung(model); setText(SheetCut.draft(model, { lines: st.lines, lyric: st.lyric, keep, repeats: SheetCut.autoRepeats(model, keep), measure })); }
+    if (!st.text.trim()) { const keep = sung(model); setText(SheetCut.draft(model, { lines: st.lines, lyric: st.lyric, staff: st.staff, keep, repeats: SheetCut.autoRepeats(model, keep), measure })); }
     else replan();
     if (!/찾지 못했|살펴보/.test($('msg').textContent)) say(hint());
   }
@@ -295,8 +305,9 @@
   // 가사 글이 있으면 그 글을 대본으로 짜고, 없으면 원본 가사 그림 그대로 가로에 맞춰 나눈다
   function replan() {
     if (!st.model) return;
-    if (st.text.trim()) st.plan = SheetCut.planScript(st.model, { text: st.text, lines: st.lines, lyric: st.lyric, chords: st.chords, measure, pins: st.pins });
-    else { const keep = sung(st.model); st.plan = SheetCut.plan(st.model, { lines: st.lines, lyric: st.lyric, chords: st.chords, keep, repeats: SheetCut.autoRepeats(st.model, keep) }); }
+    if (st.text.trim()) st.plan = SheetCut.planScript(st.model, { text: st.text, lines: st.lines, lyric: st.lyric, staff: st.staff, chords: st.chords, measure, pins: st.pins });
+    else { const keep = sung(st.model); st.plan = SheetCut.plan(st.model, { lines: st.lines, lyric: st.lyric, staff: st.staff, chords: st.chords, keep, repeats: SheetCut.autoRepeats(st.model, keep) }); }
+    st.plan.shift = st.shift; st.plan.titled = !!st.title.trim();
     if (st.sel && !chosen()) { st.sel = null; st.pick = null; }
     paintMarks(); gutter();
     layout();
@@ -447,7 +458,7 @@
     }
     const base = st.title.trim().replace(/[\\/:*?"<>|]/g, ' ') || '악보';
     try {
-      if (kind !== 'png') await deliver(SheetPPTX.build(pngs, { bg: st.bg === '#000000' ? '000000' : 'FFFFFF' }), base + ' Wide.pptx', TYPES.pptx);
+      if (kind !== 'png') await deliver(SheetPPTX.build(pngs, { bg: st.bg === '#000000' ? '000000' : 'FFFFFF' }), base + '.pptx', TYPES.pptx);
       else if (pngs.length === 1) await deliver(pngs[0], base + '.png', TYPES.png);
       else await deliver(SheetPPTX.zip(pngs.map((data, i) => ({ name: `${base} ${String(i + 1).padStart(2, '0')}.png`, data }))), base + ' PNG.zip', TYPES.zip);
       say(`${pngs.length}장을 ${what}로 받았습니다.`);
@@ -480,16 +491,17 @@
     const got = [...(e.clipboardData ? e.clipboardData.files : [])];
     if (got.length) open(got);
   });
-  const swatch = bg => {
-    for (const o of document.querySelectorAll('.swatches button')) o.setAttribute('aria-pressed', String(o.dataset.bg === bg));
-    st.bg = bg;
-    $('out').style.setProperty('--bg', bg);
+  // 바탕색: 흰 바탕에는 검은 악보를, 검은 바탕에는 흰 악보를 그린다
+  for (const b of document.querySelectorAll('.swatches button')) b.onclick = () => {
+    for (const o of document.querySelectorAll('.swatches button')) o.setAttribute('aria-pressed', String(o === b));
+    st.bg = b.dataset.bg; st.invert = st.bg === '#000000';
+    $('out').style.setProperty('--bg', st.bg);
+    replan();
   };
-  for (const b of document.querySelectorAll('.swatches button')) b.onclick = () => swatch(b.dataset.bg);
-  const toggle = (id, key, then) => { $(id).onclick = () => { st[key] = !st[key]; $(id).setAttribute('aria-pressed', String(st[key])); if (then) then(); replan(); }; };
+  const toggle = (id, key) => { $(id).onclick = () => { st[key] = !st[key]; $(id).setAttribute('aria-pressed', String(st[key])); replan(); }; };
   toggle('tgChords', 'chords'); toggle('tgEdge', 'edge');
-  // 흰 악보는 검은 바탕에, 검은 악보는 흰 바탕에 놓이도록 바탕도 함께 바꾼다
-  toggle('tgInvert', 'invert', () => swatch(st.invert ? '#000000' : '#ffffff'));
+  // 좁은 화면에서는 설정(장당 줄·오선·가사·위아래)이 단추 하나로 접혀 있다가 막대 위로 열린다
+  $('tgSetup').onclick = e => e.currentTarget.setAttribute('aria-pressed', String($('setup').classList.toggle('open')));
   // 장당 줄 수를 바꾸면 대본의 장 바꿈(빈 줄)을 그 수마다 다시 놓는다
   const setLines = n => {
     st.lines = Math.max(1, Math.min(4, n)); $('lVal').textContent = st.lines;
@@ -497,9 +509,14 @@
   };
   $('lDn').onclick = () => setLines(st.lines - 1);
   $('lUp').onclick = () => setLines(st.lines + 1);
-  const setLyric = v => { st.lyric = Math.max(1, Math.min(2.4, Math.round(v * 10) / 10)); $('fVal').textContent = st.lyric.toFixed(1); replan(); };
-  $('fDn').onclick = () => setLyric(st.lyric - 0.2);
-  $('fUp').onclick = () => setLyric(st.lyric + 0.2);
+  // 슬라이더: 끄는 동안에는 숫자만 바꾸고, 잠깐 멈추면 장을 다시 짠다
+  let sliding = 0;
+  const slider = (id, out, show, set) => {
+    $(id).oninput = e => { const v = +e.target.value; set(v); $(out).textContent = show(v); clearTimeout(sliding); sliding = setTimeout(replan, 120); };
+  };
+  slider('sIn', 'sVal', v => v + '%', v => { st.staff = v / 100; });
+  slider('fIn', 'fVal', v => v.toFixed(1), v => { st.lyric = v; });
+  slider('yIn', 'yVal', v => (v > 0 ? '+' : '') + v, v => { st.shift = v; });
   let typing = 0;
   $('titleIn').oninput = e => { st.title = e.target.value; clearTimeout(typing); typing = setTimeout(replan, 350); };
   $('lyricIn').oninput = e => { st.text = e.target.value; clearTimeout(typing); typing = setTimeout(() => { replan(); caret(); }, 350); };

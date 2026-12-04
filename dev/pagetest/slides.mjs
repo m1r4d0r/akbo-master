@@ -35,11 +35,37 @@ for (const [name, w, h] of [['wide', 1280, 860], ['phone', 390, 800]]) {
     await page.waitForTimeout(600);
     console.log('  장당 3줄', JSON.stringify(await info()));
     await page.click('#lDn');
+    console.log('  읽은 제목', JSON.stringify(await page.inputValue('#titleIn')));
     await page.fill('#titleIn', '시험 제목');
     await page.waitForTimeout(600);
+    // 슬라이더: 위아래는 줄 덩어리를 그만큼 옮기고(제목이 있는 첫 장은 제목 자리 아래에 머문다), 오선은 악보만 줄인다
+    const set = async (id, v) => { await page.evaluate(([id, v]) => { const e = document.getElementById(id); e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); }, [id, v]); await page.waitForTimeout(900); };
+    const box = i => page.evaluate(i => { const c = document.querySelectorAll('#out .slide canvas')[i]; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let t = -1, b = -1; for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x += 2) if (d[(y * c.width + x) * 4 + 3] > 128) { if (t < 0) t = y; b = y; break; } return [t, b]; }, i);
+    const firstLine = () => page.evaluate(() => { const c = document.querySelectorAll('#out .slide canvas')[0]; const d = c.getContext('2d').getImageData(0, 196, c.width, c.height - 196).data; for (let y = 0; y < c.height - 196; y++) for (let x = 0; x < c.width; x += 2) if (d[(y * c.width + x) * 4 + 3] > 128) return y + 196; return -1; });
+    const b0 = await box(1);
+    await set('yIn', 60);
+    const b1 = await box(1);
+    await set('yIn', -200);
+    const b2 = await box(1), f2 = await firstLine();
+    console.log('  위아래', b1[0] - b0[0] === 60 && b1[1] - b0[1] === 60 && b2[0] < b0[0] && b2[0] >= 0 && f2 >= 196 ? '통과' : '실패', JSON.stringify([b0, b1, b2, f2]));
+    await set('yIn', 0);
+    await set('sIn', 70);
+    const b3 = await box(1), i3 = await info();
+    console.log('  오선 70%', i3.lost === 0 && b3[1] - b3[0] < b0[1] - b0[0] ? '통과' : '실패', JSON.stringify([b3, i3.slides, i3.lost]));
+    await set('sIn', 100);
+    // 검은 바탕을 고르면 악보의 획이 흰색으로 바뀐다(획의 화소 수는 그대로)
+    const tone = () => page.evaluate(() => { const c = document.querySelectorAll('#out .slide canvas')[1]; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let k = 0, w = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 250) { if (d[i] < 40) k++; else if (d[i] > 215) w++; } return [k, w]; });
+    const t0 = await tone();
+    await page.click('.swatches button[data-bg="#000000"]');
+    await page.waitForTimeout(900);
+    const t1 = await tone();
+    await page.click('.swatches button[data-bg="#ffffff"]');
+    await page.waitForTimeout(900);
+    const t2 = await tone();
+    console.log('  검은 바탕', Math.abs(t1[1] - t0[0]) < 0.02 * t0[0] && Math.abs(t1[0] - t0[1]) < 0.02 * t0[1] && t2[0] === t0[0] ? '통과' : '실패', JSON.stringify([t0, t1, t2]));
     const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#save')]);
     await dl.saveAs(outFile);
-    console.log('  받은 파일', dl.suggestedFilename(), fs.statSync(outFile).size, '바이트');
+    console.log('  받은 파일', dl.suggestedFilename() === '시험 제목.pptx' ? '통과' : '실패', dl.suggestedFilename(), fs.statSync(outFile).size, '바이트');
     // PNG 받기: 여러 장이면 ZIP 한 개에 장마다 1920×1080 PNG
     const [dz] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#savePng')]);
     const zipFile = outFile.replace(/\.pptx$/, '') + '-png.zip';
@@ -56,6 +82,16 @@ for (const [name, w, h] of [['wide', 1280, 860], ['phone', 390, 800]]) {
     // 첫 장에 제목 획이 있는지(제목 자리의 불투명 화소 수)
     const ink = await page.evaluate(() => { const c = document.querySelector('#out .slide canvas'); const d = c.getContext('2d').getImageData(0, 0, c.width, 170).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 128) n++; return n; });
     console.log('  제목 자리 화소', ink);
+  }
+  if (name === 'phone') {
+    // 좁은 화면: 설정은 단추 하나로 접혀 있다가 누르면 막대 위로 열린다
+    const seen = () => page.evaluate(() => [getComputedStyle(document.getElementById('setup')).display !== 'none', Math.round(document.getElementById('sIn').getBoundingClientRect().width), Math.round(document.querySelector('.foot').getBoundingClientRect().height)]);
+    const a = await seen();
+    await page.click('#tgSetup');
+    const b = await seen();
+    await page.click('#tgSetup');
+    const c = await seen();
+    console.log('  설정 서랍', !a[0] && b[0] && b[1] > 150 && b[2] > a[2] && !c[0] ? '통과' : '실패', JSON.stringify([a, b, c]));
   }
   await page.waitForTimeout(1500);
   await page.screenshot({ path: `slides-${name}.png`, fullPage: name === 'phone' });

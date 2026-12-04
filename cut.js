@@ -965,6 +965,10 @@
 
   /* ---------- 5. 줄과 장 짜기 ---------- */
 
+  // 오선 크기(opt.staff, 0.4~1): 오선과 음표만 그만큼 줄이고 가사 글자의 크기는 지킨다.
+  // 배율은 가사 배수 그대로 잰 다음(가사가 높이를 얼마나 차지하는지가 정해진다) 오선 크기를 곱하고, 줄을 짤 때의 가사 배수는 그만큼 키운다
+  const staffOf = opt => Math.max(0.4, Math.min(1, +opt.staff || 1));
+
   // 가사를 받지 않은 조각을 가로에 맞게 나눈다. 가사가 끊기는 곳을 먼저 고른다:
   //  가사가 넓게 빈 곳(구절 사이, 쉼표가 있는 곳) > 가사 틈에 놓인 마디줄 > 낱말 중간의 마디줄
   function autoSplit(model, part, o, room) {
@@ -1049,7 +1053,7 @@
     const keep = opt.keep || bars.map(b => b.lyric), breaks = opt.breaks || new Set();
     const lyr = parseLyrics(opt.text, opt.measure);
     const split = opt.verses !== 'stack' || lyr.length > 0;
-    const o = { chords: !!opt.chords, lyric: opt.lyric || 1 };
+    const o = { chords: !!opt.chords, lyric: opt.lyric || 1 }, staff = staffOf(opt);
     const empty = { lines: [], slides: [], scale: 1, scales: [], keys: [], scaleH: 1, gap: 0, keep, perSlide, fit: null, spans: [], slots: [], pen: new Float32Array(1), ends: [] };
 
     const sx = stretchesOf(model, keep, breaks, split, opt.repeats), list = sx.list;
@@ -1069,6 +1073,7 @@
       preW = Math.max(preW, s.pre[1] - s.pre[0] + 1);
     }
     let scale = Math.min(MAX_SCALE, roomH / (perSlide * tall + (perSlide - 1) * gap));
+    scale *= staff; o.lyric /= staff;
     const scaleH = scale;
 
     // 줄 만들기: 가사를 받은 구간은 받은 줄대로, 나머지는 가로에 맞게 나눈다
@@ -1378,7 +1383,7 @@
   function planScript(model, opt) {
     opt = opt || {};
     const { systems, bars, SP, em } = model;
-    const perSlide = Math.max(1, opt.lines || 2), o = { chords: !!opt.chords, lyric: opt.lyric || 1 };
+    const perSlide = Math.max(1, opt.lines || 2), o = { chords: !!opt.chords, lyric: opt.lyric || 1 }, staff = staffOf(opt);
     const lyr = parseLyrics(opt.text, opt.measure), tracks = tracksOf(model);
     const trackAt = z => tracks.findIndex(t => t.sys === z.sys && t.row === z.row);
     // 줄의 이름표: 견줄 글자(띄어쓰기와 부호를 뺀 것)와 같은 글자의 줄 가운데 몇째인지
@@ -1480,6 +1485,7 @@
       tall = Math.max(tall, sg.up + sg.dn + typedH);
     }
     let scale = Math.min(MAX_SCALE, roomH / (perSlide * Math.max(1, tall) + (perSlide - 1) * gap));
+    scale *= staff; o.lyric /= staff;
     const scaleH = scale;
 
     // 장으로 묶기: 대본에 빈 줄이 있으면 빈 줄에서 장을 바꾸고, 없으면 장당 줄 수대로 묶는다(못 찾은 줄은 건너뛴다)
@@ -1573,7 +1579,7 @@
     }
     // 한 줄에 들어가는지는 글자 자리마다 차지할 너비로 잰다: 그 자리의 악보(음표가 없는 빈 열은 줄여 붙인다)와 키운 글자 가운데 넓은 쪽.
     // 음표가 성긴 악보는 원본에서 길어 보여도 줄여 붙이면 한 줄에 든다. 줄의 길고 짧음(est)은 원본에서 차지하는 길이로 견준다
-    const tight = Math.round(0.7 * model.SP), glyph = 1.05 * Math.max(1, opt.lyric || 1) * model.em, { sym, W } = model, chordText = model.text;
+    const tight = Math.round(0.7 * model.SP), glyph = 1.05 * Math.max(1, (opt.lyric || 1) / staffOf(opt)) * model.em, { sym, W } = model, chordText = model.text;
     const sum = new Float64Array(N + 1);
     slots.forEach((t, c) => {
       const u = sx.list[t.k], s = systems[t.sys], L = slots[c - 1], R = slots[c + 1];
@@ -1657,6 +1663,8 @@
   // 남는 세로 공간의 일부를 줄 사이에 두고, 덩어리 전체는 화면 한가운데에 오도록 올려 놓는다
   // (제목 띠 때문에 위는 CONTENT_TOP부터라, 띠 아래 구역의 가운데에 두면 아래로 처져 보인다).
   // 첫 줄은 왼쪽, 다음 줄은 오른쪽으로 엇갈려 놓는다. moves: 줄 이름표 → 사람이 옮긴 만큼 [dx, dy]
+  // pl.shift: 모든 장의 줄 덩어리를 위아래로 함께 옮기는 만큼(화소, 아래가 +). 화면 밖으로는 나가지 않고,
+  // 제목이 있는 첫 장(pl.titled)에서는 제목 자리(CONTENT_TOP 위)로 올라가지 않는다
   function place(pl, index, moves) {
     const lines = pl.slides[index] || [], s = pl.scales[index] || pl.scale;
     const roomH = OUT_H - CONTENT_TOP - MARGIN_BOTTOM, used = lines.reduce((m, ln) => m + ln.height * s, 0);
@@ -1664,13 +1672,22 @@
     const between = lines.length > 1 ? pl.gap * s + Math.min(free * 0.4 / (lines.length - 1), 0.3 * used / lines.length) : 0;
     const spare = roomH - used - between * (lines.length - 1);
     let y = CONTENT_TOP + Math.max(0, (spare + MARGIN_BOTTOM - CONTENT_TOP) / 2);
-    return lines.map((ln, li) => {
-      const w = Math.round(ln.width * s), h = Math.round(ln.height * s), mv = moves && moves[ln.key];
-      let x = li % 2 === 0 || lines.length === 1 ? MARGIN_X : Math.max(MARGIN_X, OUT_W - MARGIN_X - w), top = Math.round(y);
-      if (mv) { x = Math.max(0, Math.min(Math.max(0, OUT_W - w), x + mv[0])); top = Math.max(0, Math.min(Math.max(0, OUT_H - h), top + mv[1])); }
+    const out = lines.map((ln, li) => {
+      const w = Math.round(ln.width * s), h = Math.round(ln.height * s);
+      const x = li % 2 === 0 || lines.length === 1 ? MARGIN_X : Math.max(MARGIN_X, OUT_W - MARGIN_X - w), top = Math.round(y);
       y += ln.height * s + between;
       return { key: ln.key, x, y: top, w, h };
     });
+    if (pl.shift && out.length) {
+      const up = index === 0 && pl.titled ? CONTENT_TOP : 0, a = out[0].y, b = Math.max(...out.map(o => o.y + o.h));
+      const d = Math.max(Math.min(0, up - a), Math.min(Math.max(0, OUT_H - b), Math.round(pl.shift)));
+      for (const o of out) o.y += d;
+    }
+    for (const o of out) {
+      const mv = moves && moves[o.key];
+      if (mv) { o.x = Math.max(0, Math.min(Math.max(0, OUT_W - o.w), o.x + mv[0])); o.y = Math.max(0, Math.min(Math.max(0, OUT_H - o.h), o.y + mv[1])); }
+    }
+    return out;
   }
 
   // 장 하나를 RGBA로. opt.chords: 코드 이름 넣기, opt.outline: 흰 테두리 굵기(화소, 0이면 없음), opt.moves: 사람이 옮긴 줄 자리(place 참고),

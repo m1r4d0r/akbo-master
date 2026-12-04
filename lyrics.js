@@ -3,7 +3,8 @@
     - 없고 Claude 아티팩트 안이면 가사 줄만 오린 그림을 Claude에게 보내 읽힌다(보는 사람에게 먼저 허락을 묻는다)
    덩이의 글자 수(blob.n)는 cut.js가 너비로 세어 둔 값이다. 읽은 글자 수가 그와 다른 곳은
    틀렸을 수 있는 곳(blob.unsure)으로 표시한다.
-   전역 SheetLyrics.read(model, onProgress) → Promise. 읽을 수 없으면 거절된다. */
+   전역 SheetLyrics.read(model, onProgress) → Promise. 읽을 수 없으면 거절된다.
+   SheetLyrics.title(model) → Promise<제목 글>. 이 브라우저 안의 엔진으로만 읽는다. */
 (function (root) {
   'use strict';
   const HERE = (document.currentScript && document.currentScript.src) || location.href;
@@ -92,6 +93,54 @@
       }
     }
     return jobs.length;
+  }
+
+  /* 제목 읽기(이 브라우저 안의 엔진이 있을 때만): 첫 단 위쪽에서 가장 큰 글 줄 가운데 쪽 한가운데에 놓인 덩이를 제목으로 보고 읽는다.
+     오른쪽 위의 상표나 작곡자 이름처럼 옆으로 멀리 떨어진 글은 다른 덩이라 빠진다. 못 찾거나 못 읽으면 빈 글 */
+  async function title(model) {
+    if (!root.Tesseract || !model.systems.length) return '';
+    const { W, bin, SP, rowH } = model, s0 = model.systems[0];
+    // 제목이 있을 띠: 그림 맨 위부터 첫 단의 코드 이름 위까지
+    const yMax = Math.max(0, Math.round(Math.min(s0.top - 4.8 * SP, ...s0.chordBoxes.map(b => b[2] - 0.3 * SP))));
+    const inkRow = y => { const o = y * W; for (let x = 0; x < W; x++) if (bin[o + x]) return true; return false; };
+    const bands = [];
+    for (let y = 0, a = -1; y <= yMax; y++) {
+      const on = y < yMax && inkRow(y);
+      if (on && a < 0) a = y;
+      if (!on && a >= 0) { if (y - a >= 0.9 * rowH) bands.push([a, y - 1]); a = -1; }
+    }
+    let best = null;
+    for (const [ya, yb] of bands) {
+      const h = yb - ya + 1, cols = [];
+      for (let x = 0; x < W; x++) { let on = false; for (let y = ya; y <= yb && !on; y++) on = !!bin[y * W + x]; cols.push(on); }
+      // 글 높이보다 넓게 빈 곳에서 덩이를 가른다
+      for (let x = 0, a = -1, last = -1; x <= W; x++) {
+        if (x < W && cols[x]) { if (a < 0) a = x; last = x; continue; }
+        if (a >= 0 && (x === W || x - last > 1.2 * h)) {
+          // 덩이의 제 높이로 다시 잰다(옆 덩이가 더 클 수 있다)
+          let t = yb, b = ya;
+          for (let y = ya; y <= yb; y++) for (let q = a; q <= last; q++) if (bin[y * W + q]) { if (y < t) t = y; if (y > b) b = y; break; }
+          const gh = b - t + 1, score = gh * (a <= W / 2 && last >= W / 2 ? 1 : 0.4);
+          if (last - a + 1 >= 2 * gh && gh >= 0.9 * rowH && (!best || score > best.score)) best = { score, a, b: last, r: [t, b] };
+          a = -1;
+        }
+      }
+    }
+    if (!best) return '';
+    const w = await engine();
+    await w.setParameters({ tessedit_pageseg_mode: '7' });
+    // 제목은 가사보다 크다: 가사 글자 크기쯤으로 줄여서도 읽어 더 믿을 만한 쪽을 고른다
+    const k = Math.min(1, 1.2 * rowH / (best.r[1] - best.r[0] + 1));
+    let out = { t: '', c: 0 };
+    for (const scale of k < 0.9 ? [1, k] : [1]) {
+      const d = (await w.recognize(crop(model, best.a - 4, best.b + 4, best.r, scale))).data;
+      // 앞에 붙은 곡 번호(72_ , 73. 따위)와 뒤에 붙은 괄호 속 덧이름은 뗀다
+      const raw = String(d.text || '').replace(/^\s*\d+\s*[_.\-):]+\s*/, '').replace(/\s*[(（\[].*$/, '');
+      const t = [...raw].filter(ch => isHangul(ch) || /[0-9A-Za-z' ]/.test(ch)).join('').replace(/\s+/g, ' ').trim();
+      if (t && d.confidence > out.c) out = { t, c: d.confidence };
+    }
+    // 틀린 제목이 들어가느니 비워 두는 편이 낫다: 엔진이 꽤 믿는 읽기만 쓴다
+    return out.c >= 80 && [...out.t.replace(/ /g, '')].length >= 2 ? out.t : '';
   }
 
   /* ---------- Claude에게 읽히기(아티팩트 안) ---------- */
@@ -188,5 +237,5 @@
     return readByClaude(model, via);
   }
 
-  root.SheetLyrics = { read };
+  root.SheetLyrics = { read, title };
 })(typeof self !== 'undefined' ? self : this);
