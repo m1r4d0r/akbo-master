@@ -460,7 +460,93 @@
     for (const s of systems) s.notes.sort((a, b) => a.x - b.x);
     thin.sort((a, b) => a - b);
     const barW = Math.max(2, thin.length ? thin[thin.length >> 1] : Math.round(0.18 * SP));
-    return { W, H, SP, g0, bin, sym: A.P.sym, text, mark, reps, black, white, systems, bars, em, rowH, barW };
+    // 오선을 걷어 낸 짙기 그림(bare, 0~255): 장을 그릴 때 기호는 여기서 가져오고 오선은 새로 긋는다.
+    // 먼저 오선만 있는 잉크(wire)를 가린다. 굵거나 구불구불한 오선은 지우고도 부스러기가 남으므로, 줄의 띠 안에서 기호의 잉크가
+    // 이어진 가로 구간마다 띠 밖으로 나가는 자리(문)를 찾아, 문이 없는 짧은 구간과 맨 바깥 문을 지나 옆으로 삐져나온 끝도 오선으로 친다
+    const wire = new Uint8Array(W * H), psym = A.P.sym;
+    for (let i = 0; i < wire.length; i++) if (bin[i] && !psym[i]) wire[i] = 1;
+    for (const S of per) {
+      const band = Math.ceil(S.st.t / 2) + 2, xa = Math.max(1, Math.round(S.st.xL) - 4), xb = Math.min(W - 2, Math.round(S.st.xR) + 4);
+      for (const ly of S.st.lines) {
+        const ya = Math.round(ly) - band, yb = Math.round(ly) + band;
+        if (ya < 1 || yb > H - 2) continue;
+        const has = x => { for (let y = ya; y <= yb; y++) if (psym[y * W + x]) return true; return false; };
+        const gate = x => { for (let d = -1; d <= 1; d++) if (psym[(ya - 1) * W + x + d] || psym[(yb + 1) * W + x + d]) return true; return false; };
+        const clear = (a, b) => { for (let x = a; x <= b; x++) for (let y = ya; y <= yb; y++) if (psym[y * W + x]) wire[y * W + x] = 1; };
+        for (let x = xa; x <= xb; x++) {
+          if (!has(x)) continue;
+          let e = x, ga = -1, gb = -1;
+          while (e + 1 <= xb && has(e + 1)) e++;
+          for (let q = x; q <= e; q++) if (gate(q)) { if (ga < 0) ga = q; gb = q; }
+          if (ga < 0) { if (e - x + 1 < 2 * SP) clear(x, e); }
+          else { clear(x, ga - 3); clear(gb + 3, e); }
+          x = e;
+        }
+      }
+    }
+    // 기호가 오선과 만나는 열에서는 오선의 번짐이 기호의 번짐에 더해져 접점이 뭉개진다. 그 열의 오선이 얼마나 짙은지를
+    // 양옆의 오선만 있는 열에서 가져와 짙기에서 덜어 내고(잉크가 겹치면 밝기가 곱해진다), 오선의 한가운데처럼 기호가
+    // 가려져 알 수 없는 줄은 그 위아래의 값으로 잇는다
+    const span0 = Math.max(1, white - black), bare = new Uint8Array(W * H);
+    const d0 = i => { const v = (white - g0[i]) / span0; return v < 0 ? 0 : v > 1 ? 1 : v; };
+    for (let i = 0; i < bare.length; i++) bare[i] = wire[i] ? 0 : Math.round(d0(i) * 255);
+    const CORE = 0.6, NEAR = 3, FAR = 6 * SP;
+    for (const S of per) {
+      const R = Math.ceil(S.st.t / 2) + 3, xa = Math.max(NEAR, Math.round(S.st.xL) - 4), xb = Math.min(W - 1 - NEAR, Math.round(S.st.xR) + 4), n = 2 * R + 1;
+      for (const ly of S.st.lines) {
+        const ya = Math.round(ly) - R, yb = Math.round(ly) + R;
+        if (ya < 3 || yb > H - 4) continue;
+        // 기호의 잉크가 지나는 열과, 그런 열에서 넉넉히 떨어져 오선만 있는 열
+        const symCol = new Uint8Array(W), alone = new Uint8Array(W);
+        for (let x = xa - NEAR; x <= xb + NEAR; x++) for (let y = ya - 2; y <= yb + 2; y++) { const i = y * W + x; if (psym[i] && wire[i] !== 1) { symCol[x] = 1; break; } }
+        for (let x = xa; x <= xb; x++) { let on = 1; for (let d = -NEAR; d <= NEAR && on; d++) if (symCol[x + d]) on = 0; alone[x] = on; }
+        // 오선만 있는 열은 띠를 통째로 비운다
+        let any = 0;
+        const mean = new Float32Array(n);
+        for (let x = xa; x <= xb; x++) if (alone[x]) { any++; for (let k = 0; k < n; k++) { const i = (ya + k) * W + x; mean[k] += d0(i); bare[i] = 0; } }
+        if (!any) continue;
+        for (let k = 0; k < n; k++) mean[k] /= any;
+        const side = (x, step, out) => {
+          let q = x + step, far = 0;
+          while (q >= xa && q <= xb && !alone[q] && far < FAR) { q += step; far++; }
+          if (q < xa || q > xb || !alone[q]) return false;
+          let m = 0;
+          out.fill(0);
+          for (let t = 0; t < 3 && q >= xa && q <= xb && alone[q]; t++, q += step) { m++; for (let k = 0; k < n; k++) out[k] += d0((ya + k) * W + q); }
+          for (let k = 0; k < n; k++) out[k] /= m;
+          return Math.abs(q - x);
+        };
+        const L = new Float32Array(n), Rt = new Float32Array(n), line = new Float32Array(n), v = new Float32Array(n);
+        for (let x = xa; x <= xb; x++) {
+          if (alone[x]) continue;
+          const dl = side(x, -1, L), dr = side(x, 1, Rt);
+          for (let k = 0; k < n; k++) line[k] = dl && dr ? (L[k] * dr + Rt[k] * dl) / (dl + dr) : dl ? L[k] : dr ? Rt[k] : mean[k];
+          for (let k = 0; k < n; k++) {
+            const i = (ya + k) * W + x;
+            if (line[k] >= CORE) { v[k] = -1; continue; }
+            const t = wire[i] === 1 ? 0 : 1 - (1 - d0(i)) / (1 - line[k]);
+            v[k] = t < 0 ? 0 : t > 1 ? 1 : t;
+          }
+          for (let k = 0; k < n; k++) {
+            if (v[k] >= 0) continue;
+            let e = k;
+            while (e + 1 < n && v[e + 1] < 0) e++;
+            const a = k > 0 ? v[k - 1] : d0((ya - 1) * W + x), b = e + 1 < n ? v[e + 1] : d0((yb + 1) * W + x);
+            for (let q = k; q <= e; q++) v[q] = a + (b - a) * (q - k + 1) / (e - k + 2);
+            k = e;
+          }
+          // 띠를 위에서 아래까지 꿰뚫는 획(기둥·마디줄·머리의 가운데)은 띠 밖에서의 짙기를 지킨다(흐린 스캔에서 기둥이 가늘어지지 않게)
+          let through = true;
+          for (let y = ya - 1; y <= yb + 1 && through; y++) { const i = y * W + x; if (!psym[i] || wire[i] === 1) through = false; }
+          if (through) {
+            const a = d0((ya - 1) * W + x), b = d0((yb + 1) * W + x);
+            for (let k = 0; k < n; k++) v[k] = Math.max(v[k], Math.min(d0((ya + k) * W + x), a + (b - a) * (k + 1) / (n + 1)));
+          }
+          for (let k = 0; k < n; k++) bare[(ya + k) * W + x] = Math.round(v[k] * 255);
+        }
+      }
+    }
+    return { W, H, SP, g0, bin, sym: psym, bare, text, mark, reps, black, white, systems, bars, em, rowH, barW };
   }
 
   /* ---------- 2. 넣을 마디를 이어진 토막으로 ---------- */
@@ -1695,20 +1781,23 @@
   // opt.glyph(글자열, 글자 크기 화소): 새로 쓸 가사를 그린 {alpha, w, h}(위 끝이 글자 칸의 위 끝)
   function render(model, pl, index, opt) {
     opt = opt || {};
-    const { g0, text, W, black, white, em } = model;
+    const { g0, bare, text, W, SP, black, white, em } = model;
     const s = pl.scales[index] || pl.scale, span = Math.max(1, white - black), hide = opt.chords ? model.mark : text;
     const A = new Float32Array(OUT_W * OUT_H);
-    const dark = (x, y) => {
+    // 그림의 짙기(0~1). 가려 둔 글자는 비운다. plain: 오선을 걷어 낸 그림에서 가져온다(오선은 따로 긋는다)
+    const dark = (x, y, plain) => {
       const i = y * W + x;
       if (hide && hide[i]) return 0;
+      if (plain) return bare[i] / 255;
       const v = (white - g0[i]) / span;
       return v < 0 ? 0 : v > 1 ? 1 : v;
     };
     const lines = pl.slides[index] || [];
+    // 흐린 가장자리를 세운다. 크게 키울수록 경계가 여러 화소에 퍼지므로 그만큼 가파르게 세운다
+    const soft = Math.max(0.16, Math.min(0.42, 0.48 / s)), floor = 0.4 - soft / 2;
     const put = (ox, oy, d) => {
       if (ox < 0 || ox >= OUT_W || oy < 0 || oy >= OUT_H) return;
-      // 흐린 가장자리를 세운다
-      let a = (d - 0.22) / 0.42; a = a < 0 ? 0 : a > 1 ? 1 : a;
+      let a = (d - floor) / soft; a = a < 0 ? 0 : a > 1 ? 1 : a;
       const o = oy * OUT_W + ox;
       if (a > A[o]) A[o] = a;
     };
@@ -1720,22 +1809,45 @@
         if (a > A[o]) A[o] = a;
       }
     };
+    // 네 점을 지나는 매끄러운 곡선(캐트멀-롬)의 무게: 두 점 사이만 잇는 것보다 계단이 덜 진다
+    const curve = t => [((2 - t) * t - 1) * t / 2, ((3 * t - 5) * t * t + 2) / 2, ((4 - 3 * t) * t + 1) * t / 2, (t - 1) * t * t / 2];
     const spots = place(pl, index, opt.moves);
     lines.forEach((ln, li) => {
       const dw = spots[li].w, cols = ln.cols, last = cols.length - 1, bx = ln.bx, bs = ln.bs, segs = ln.segs;
       const dx0 = spots[li].x, top = spots[li].y, sh = Math.round((ln.up + ln.dn) * s);
-      // 바탕 열 c의, 오선 맨 윗줄에서 ry만큼 내려간 자리의 짙기. 닫는 세로줄은 오선 높이만큼만 긋는다
-      const val = (c, ry) => {
-        const g = segs[bs[c]], yy = g.top + ry;
-        if (bx[c] < 0) return ry >= -1 && ry <= g.sh + 1 ? 1 : 0;
-        return yy < g.ya || yy > g.yb ? 0 : dark(bx[c], yy);
-      };
+      // 줄의 바탕 그림(오선은 뺀 것): 열 u, 오선 맨 윗줄에서 r - ln.up만큼 내려간 자리의 짙기. 닫는 세로줄은 오선 높이만큼만 긋는다
+      const gw = last + 1, gh = ln.up + ln.dn + 2, G = new Float32Array(gw * gh);
+      for (let u = 0; u < gw; u++) {
+        const c = cols[u], g = segs[bs[c]];
+        for (let r = 0; r < gh; r++) {
+          const ry = r - ln.up, yy = g.top + ry;
+          G[r * gw + u] = bx[c] < 0 ? (ry >= 0 && ry <= g.sh ? 1 : 0) : yy < g.ya || yy > g.yb ? 0 : dark(bx[c], yy, true);
+        }
+      }
+      const at = (u, r) => G[(r < 0 ? 0 : r >= gh ? gh - 1 : r) * gw + (u < 0 ? 0 : u > last ? last : u)];
       for (let j = 0; j < sh; j++) {
-        const fy = (j + 0.5) / s - 0.5 - ln.up, ra = Math.floor(fy), ty = fy - ra;
+        const fy = (j + 0.5) / s - 0.5, ra = Math.floor(fy), wy = curve(fy - ra);
         for (let i = 0; i < dw; i++) {
-          const fu = (i + 0.5) / s - 0.5, ua = Math.max(0, Math.min(last, Math.floor(fu))), ub = Math.min(last, ua + 1), tx = Math.max(0, Math.min(1, fu - ua));
-          const ca = cols[ua], cb = cols[ub];
-          put(dx0 + i, top + j, (val(ca, ra) * (1 - tx) + val(cb, ra) * tx) * (1 - ty) + (val(ca, ra + 1) * (1 - tx) + val(cb, ra + 1) * tx) * ty);
+          const fu = (i + 0.5) / s - 0.5, ua = Math.floor(fu), wx = curve(fu - ua);
+          let d = 0;
+          for (let q = 0; q < 4; q++) {
+            const r = ra - 1 + q;
+            d += wy[q] * (wx[0] * at(ua - 1, r) + wx[1] * at(ua, r) + wx[2] * at(ua + 1, r) + wx[3] * at(ua + 2, r));
+          }
+          put(dx0 + i, top + j, d);
+        }
+      }
+      // 오선: 줄마다 같은 굵기로 새로 긋는다. 자리는 줄에서 가장 넓은 구간의 단을 따른다
+      let main = null;
+      for (const g of segs) if (!main || g.x1 - g.x0 > main.x1 - main.x0) main = g;
+      const st = model.systems[main.sys].st, thick = Math.max(2, Math.round(0.11 * SP * s));
+      const staffed = u => { const c = cols[u < 0 ? 0 : u > last ? last : u], q = model.systems[segs[bs[c]].sys].st; return bx[c] < 0 || (bx[c] >= q.xL && bx[c] <= q.xR); };
+      for (const ly of st.lines) {
+        const y0 = Math.round(top + (ly - main.top + ln.up + 0.5) * s - 0.5 - (thick - 1) / 2);
+        for (let i = 0; i < dw; i++) {
+          const ox = dx0 + i;
+          if (ox < 0 || ox >= OUT_W || !staffed(Math.round((i + 0.5) / s - 0.5))) continue;
+          for (let t = 0; t < thick; t++) { const oy = y0 + t; if (oy >= 0 && oy < OUT_H) A[oy * OUT_W + ox] = 1; }
         }
       }
       const ltop = top + sh + Math.round(ln.lead * s);
