@@ -968,11 +968,41 @@
               if (cb < ca) ca = cb = (x + e) >> 1;
               let head = false;
               const wy0 = Math.max(0, Math.round(yc - 1.7 * SP)), wy1 = Math.min(H - 1, Math.round(yc + 1.7 * SP));
-              for (let c = ca; c <= cb && !head; c++) {
+              // 기둥·마디줄이 지나가는 열은 머리가 아니다: 세로로 길게 이어지는 잉크는 세지 않는다.
+              // (작은 그림에서는 붙임줄이 덧줄 자리에 납작하게 놓이고, 그 위를 마디줄이나 기둥이 지나간다.)
+              const lineLen = 2.4 * SP;
+              let h0 = -1, h1 = -1;
+              for (let c = ca; c <= cb; c++) {
                 let run = 0;
                 for (let yy = wy0; yy <= wy1; yy++) {
-                  if (bin[yy * W + c]) { run++; if (run >= 0.6 * SP) { head = true; break; } } else run = 0;
+                  if (bin[yy * W + c]) {
+                    run++;
+                    if (run >= 0.6 * SP) {
+                      let a = yy - run + 1, b2 = yy;
+                      while (a > 0 && bin[(a - 1) * W + c] && b2 - a < lineLen) a--;
+                      while (b2 < H - 1 && bin[(b2 + 1) * W + c] && b2 - a < lineLen) b2++;
+                      if (b2 - a < lineLen) { if (h0 < 0) h0 = c; h1 = c; break; }
+                      yy = b2; run = 0;
+                    }
+                  } else run = 0;
                 }
+              }
+              // 덧줄은 머리 양옆으로 조금씩만 나온다. 머리에서 한쪽으로 길게 뻗은 것은 머리 밑으로 파고든 붙임줄 끝이다.
+              head = h0 >= 0 && h0 - x <= 0.9 * SP && e - h1 <= 0.9 * SP;
+              // 빈 머리(온음표·2분음표)를 꿰는 덧줄은 구멍 안에서만 얇게 보인다: 양 끝이 고리 벽이고 위·아래가 흰 틈 너머 고리다
+              if (!head && e - x + 1 <= 1.4 * SP) {
+                const thick = xx => {
+                  if (xx < 0 || xx >= W) return false;
+                  for (let d = -2; d <= 2; d++) if (sym[(yc + d) * W + xx]) return !thinAt(xx, yc);
+                  return false;
+                };
+                const m = (x + e) >> 1, s0 = segs[m - x];
+                const closed = sgn => {
+                  let yy = sgn < 0 ? s0[0] - 1 : s0[1] + 1, gap = 0;
+                  while (yy > 0 && yy < H - 1 && !bin[yy * W + m] && gap <= 0.6 * SP) { yy += sgn; gap++; }
+                  return gap >= 1 && gap <= 0.6 * SP;
+                };
+                if ((thick(x - 1) || thick(x - 2)) && (thick(e + 1) || thick(e + 2)) && closed(-1) && closed(1)) head = true;
               }
               if (head) for (let i = 0; i < segs.length; i++) for (let yy = segs[i][0]; yy <= segs[i][1]; yy++) sym[yy * W + x + i] = 0;
             }
@@ -1430,15 +1460,31 @@
           }
           return false;
         };
+        // 오선이 기둥을 지나는 자리에는 줄을 지우고 남은 짧은 턱이 있다(작은 그림에서는 꼬리만큼 두껍다).
+        // 줄 높이에만 있고 바깥으로 더 뻗지 않는 토막은 꼬리·빔이 아니다.
+        const xo = x + (x > v.x ? 1 : -1) * Math.round(0.3 * SP), lw = st.t / 2 + 2.5;
+        const nub = (k0, k1) => {
+          const ya = Math.min(tip + inward * k0, tip + inward * k1), yb = Math.max(tip + inward * k0, tip + inward * k1);
+          if (!st.lines.some(l => ya >= l - lw && yb <= l + lw)) return false;
+          if (xo < 0 || xo >= W) return true;
+          for (let y = ya; y <= yb; y++) if (sym[y * W + xo]) return false;
+          return true;
+        };
         let run = 0;
         for (let k = -3; k <= maxLen + 1; k++) {
           const y = tip + inward * k;
           const b = k <= maxLen && y >= 0 && y < H && sym[y * W + x];
-          if (b) run++; else { if (run >= minRun && joined(k - run, k - 1)) runs.push(run); run = 0; }
+          if (b) run++; else { if (run >= minRun && joined(k - run, k - 1) && !nub(k - run, k - 1)) runs.push(run); run = 0; }
         }
         return runs;
       };
-      const pick = (a, b) => (a.length >= b.length ? a : b);
+      // 이웃한 두 열이 센 수가 다르면, 더 많이 센 쪽에서 가장 굵은 토막보다 뚜렷이 얇은 토막(꼬리 끝이 되감긴 자국)은 뺀다
+      const pick = (a, b) => {
+        if (a.length === b.length) return a;
+        const more = a.length > b.length ? a : b, less = a.length > b.length ? b : a;
+        const mx = Math.max(...more), kept = more.filter(r => r >= 0.7 * mx);
+        return kept.length >= less.length ? kept : less;
+      };
       // 기둥 바로 옆은 오선 자국이 남으므로 조금 떨어진 열에서 잰다
       const off = Math.max(3, Math.round(0.28 * SP));
       const rr = pick(scan(v.xb + off), scan(v.xb + off + 1)), ll = pick(scan(v.xa - off), scan(v.xa - off - 1));
@@ -1734,11 +1780,13 @@
         b.thick = b.members.some(v => v.kind === 'thick');
         b.long = b.members.some(v => v.long);
         // 도돌이표의 점 두 개: 가운데 줄 위·아래 칸에 하나씩
-        const dotsAt = (xa, xb) => {
+        const dotsAt = (xa, xb, pair) => {
           const up = inkIn(sym, W, H, xa, st.mid - 0.85 * SP, xb, st.mid - 0.18 * SP);
           const dn = inkIn(sym, W, H, xa, st.mid + 0.18 * SP, xb, st.mid + 0.85 * SP);
           // 점은 뭉친 덩어리다: 꼬리 끝처럼 가늘게 흩어진 잉크는 아니다
           const okHalf = q => q.n >= 0.03 * SP * SP && q.n <= 0.3 * SP * SP && (q.x1 - q.x0 + 1) <= 0.9 * SP && q.n >= 0.36 * (q.x1 - q.x0 + 1) * (q.y1 - q.y0 + 1);
+          // 굵은 줄과 가는 줄이 제 차례로 선 겹세로줄이면, 점 하나가 붙임줄·머리에 붙어 뭉개졌어도 나머지 하나로 인정한다
+          if (pair && okHalf(up) !== okHalf(dn)) return (okHalf(up) ? dn : up).n >= 0.03 * SP * SP;
           if (!okHalf(up) || !okHalf(dn)) return false;
           if (Math.abs(up.cx - dn.cx) > 0.25 * SP) return false;
           // 점 바깥(위·아래)은 비어 있어야 한다: 음표 머리나 쉼표가 아닌지
@@ -1749,8 +1797,10 @@
         const first = b.members[0], lastM = b.members[b.members.length - 1];
         const thickLeft = first.kind === 'thick', thickRight = lastM.kind === 'thick';
         const single = b.members.length === 1;
-        b.repStart = b.thick && (thickLeft || single) && dotsAt(b.xb + 0.2 * SP, b.xb + 1.05 * SP);
-        b.repEnd = b.thick && (thickRight || single) && dotsAt(b.xa - 1.05 * SP, b.xa - 0.2 * SP);
+        // (가는 줄 다음에 굵은 줄이 오는 차례는 끝세로줄이기도 하므로 도돌이 끝은 점 둘을 다 본다.)
+        const pairL = !single && thickLeft && lastM.kind === 'thin';
+        b.repStart = b.thick && (thickLeft || single) && dotsAt(b.xb + 0.2 * SP, b.xb + 1.05 * SP, pairL);
+        b.repEnd = b.thick && (thickRight || single) && dotsAt(b.xa - 1.05 * SP, b.xa - 0.2 * SP, false);
       }
       const onBar = c => S.barlines.some(b => c.x0 <= b.xb + 2 && c.x1 >= b.xa - 2);
 
@@ -1838,7 +1888,11 @@
         // 온음표의 고리는 옆으로 넓다(8분쉼표의 머리와 오선 사이에 생긴 틈은 세로로 긴 덩어리 안에 있다)
         if (n === 1 && q.rc.w < 0.95 * q.rc.h && q.rc.h > 1.25 * SP) continue;
         q.h.used = true;
-        S.wholes.push({ x: q.h.x, y: q.h.y, pos: st.stepAt(q.h.y) });
+        // 줄 위에 놓인 온음표는 구멍이 줄에 갈려 반쪽만 잡히기도 한다: 높이는 고리 전체의 가운데로 잡는다
+        let wy = q.h.y;
+        const ry = (q.rc.y0 + q.rc.y1) / 2;
+        if (n === 1 && q.rc.h >= 0.7 * HP && q.rc.h <= 1.3 * HP && q.rc.w <= 2.3 * HP && Math.abs(ry - wy) <= 0.45 * SP) wy = ry;
+        S.wholes.push({ x: q.h.x, y: wy, pos: st.stepAt(wy) });
       }
       const inWhole = c => S.wholes.some(w => Math.abs(c.cx - w.x) <= 1.2 * HP && Math.abs(c.cy - w.y) <= 0.7 * HP);
 
@@ -1972,7 +2026,13 @@
           if (S.stems.some(o => {
             if (o === s || !o.flags || o.beamed) return false;
             const tip = o.dir > 0 ? o.v.y0 : o.v.y1, fa = Math.min(tip, tip + o.dir * 3.3 * SP), fb = Math.max(tip, tip + o.dir * 3.3 * SP);
-            if (!(x0 >= o.v.xa - 2 && x0 <= o.v.xb + 0.9 * SP && Math.min(y1, fb) - Math.max(y0, fa) >= 0.6 * (y1 - y0))) return false;
+            if (!(x1 > o.v.xb && x0 <= o.v.xb + 0.9 * SP && y1 > fa && y0 < fb)) return false;
+            // 기둥 왼쪽까지 뻗은 잉크(머리 밑의 붙임줄 끝)가 조금이면 기둥 오른쪽만 놓고 본다
+            let nLeft = 0, nRight = 0, nIn = 0;
+            for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (ok(x, y)) {
+              if (x < o.v.xa - 2) nLeft++; else if (x > o.v.xb) { nRight++; if (y >= fa && y <= fb) nIn++; }
+            }
+            if (nLeft > 0.25 * n || nIn < 0.5 * nRight) return false;
             const bx0 = o.v.xb + 1, bx1 = x1, by0 = Math.round(Math.min(fa, y0)), by1 = Math.round(Math.max(fb, y1));
             const bw = bx1 - bx0 + 1, bh2 = by1 - by0 + 1;
             if (bw < 1 || bh2 < 1) return false;
@@ -1992,7 +2052,7 @@
             let reach = 0;
             while (stack.length) {
               const y = stack.pop(), x = stack.pop();
-              if (x >= x0 && x <= x1 && y >= y0 && y <= y1) reach++;
+              if (x >= x0 && x <= x1 && y >= y0 && y <= y1 && y >= fa && y <= fb) reach++;
               for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
                 const nx = x + dx, ny = y + dy;
                 if (nx < bx0 || nx > bx1 || ny < by0 || ny > by1) continue;
@@ -2001,7 +2061,8 @@
                 seen[i] = 1; stack.push(nx, ny);
               }
             }
-            return reach >= 0.6 * n;
+            // 꼬리 높이 밖의 잉크(머리 밑으로 지나가는 붙임줄 등)는 견주는 양에서 뺐다
+            return reach >= 0.6 * nIn;
           })) continue;
           let bot = 0, topN = 0, topSx = 0, botN = 0, botSx = 0, upW = 0, upRows = 0, loW = 0, loRows = 0;
           for (let y = y0; y <= y1; y++) {
@@ -2023,6 +2084,28 @@
           if (!type) continue;
           S.accs.push({ type, st, x: (x0 + x1) / 2, x0, x1, y0, y1, y: ay, pos: st.stepAt(ay), soft: true });
         }
+      }
+      // 오선에서 덧줄 둘 넘게 떨어진 머리는 오선 쪽 첫 덧줄이 있어야 음표다(가사·코드 이름 글자의 동그라미가 아니다)
+      {
+        const ledger = (x, above) => {
+          const yl = Math.round(above ? st.top - SP : st.bottom + SP);
+          let cover = 0;
+          for (let xx = Math.round(x - 0.7 * HP); xx <= Math.round(x + 0.7 * HP); xx++) {
+            if (xx < 0 || xx >= W) continue;
+            for (let d = -2; d <= 2; d++) {
+              const y = yl + d;
+              if (y < 1 || y >= H - 1 || !bin[y * W + xx]) continue;
+              let a = y, b2 = y;
+              while (a > 0 && bin[(a - 1) * W + xx]) a--;
+              while (b2 < H - 1 && bin[(b2 + 1) * W + xx]) b2++;
+              if (b2 - a + 1 <= st.t + 3) { cover++; break; }
+            }
+          }
+          return cover >= 0.6 * HP;
+        };
+        const far = h => h.pos <= -3.5 || h.pos >= 11.5;
+        S.stems = S.stems.filter(s2 => !s2.heads.every(far) || s2.heads.some(h => ledger(h.x, h.pos > 4)));
+        S.wholes = S.wholes.filter(w => !far(w) || ledger(w.x, w.pos > 4));
       }
       out.push(S);
     }
@@ -2169,13 +2252,14 @@
     const nParts = +Object.entries(sizes).sort((a, b) => b[1] - a[1])[0][0];
 
     /* --- 붙임줄 판정: 두 머리 사이에서 머리 바로 아래(또는 위)로 이어지는 얇은 호를 따라간다 --- */
-    function arcCover(st, y, xa, xb, barXs, side, minBow) {
+    function arcCover(st, y, xa, xb, barXs, side, minBow, skipSide) {
       if (minBow == null) minBow = 0.4;
       xa = Math.round(xa); xb = Math.round(xb);
       if (xb - xa < 3) return 0;
       let bestCov = 0;
       const k0 = Math.round(0.2 * SP), k1 = Math.round(2.2 * SP);
       for (const sgn of side ? [side] : [1, -1]) {
+        if (sgn === skipSide) continue;
         // 열마다 얇은 토막(호 후보)들을 모은다
         const xs = [];
         const cand = [];
@@ -2247,7 +2331,8 @@
     let fifthsVotes = {};
     const timeInfo = [];
     for (const sys of systems) {
-      if (sys.length !== nParts) { warnings.push('단마다 오선 수가 달라 일부를 건너뜀'); continue; }
+      if (sys.length > nParts) { warnings.push('단마다 오선 수가 달라 일부를 건너뜀'); continue; }
+      const from = parts[0].bars.length;
       // 마디줄 자리: 오선들의 마디줄을 x로 묶기
       const all = [];
       sys.forEach((r, k) => r.barlines.forEach(b => all.push({ b, k })));
@@ -2293,9 +2378,21 @@
             repStart: !!(c.left && c.left.repStart), repEnd: !!(c.right && c.right.repEnd),
             final: !!(c.right && c.right.thick && !c.right.repEnd && !c.right.repStart),
             sysBreak: i === 0, barXs: bnd.map(b => [b.xa, b.xb]),
+            x0: lx, x1: c.right ? c.right.x : r.S.st.xR,
           });
         });
       });
+      // 오선이 적은 단(윗성부만 나오는 전주 같은 곳): 오선은 위 성부부터 차지하고, 줄이 없는 성부는 마디마다 온쉼표로 채운다
+      for (let k = sys.length; k < nParts; k++) {
+        for (const b of parts[0].bars.slice(from)) {
+          const xm = (b.x0 + b.x1) / 2, st = b.staff.S.st;
+          parts[k].bars.push({
+            voltaStart: b.voltaStart, staff: b.staff, absent: true,
+            events: [{ type: 'rest', x: xm, x0: xm - HP, x1: xm + HP, y: (st.top + st.bottom) / 2, kind: 'whole', far: false, base: 4, dots: 0 }],
+            repStart: b.repStart, repEnd: b.repEnd, final: b.final, sysBreak: b.sysBreak, barXs: b.barXs, x0: b.x0, x1: b.x1,
+          });
+        }
+      }
     }
 
     // 도돌이 괄호 번호: 첫 괄호는 1(도돌이 끝까지), 그 바로 뒤 괄호는 2
@@ -2401,7 +2498,10 @@
             // 가까운 두 음 사이의 붙임줄은 머리 바로 밑에서 밑으로 이어진다: 머리 아래까지 본다
             const near = sameStaff && b.x - a.x < 4 * SP;
             const M = near ? 0.1 * SP : 0.7 * HP;
-            if (sameStaff) cov = arcCover(bar.staff.st, (a.y + b.y) / 2, a.x + M, b.x - M, bar.barXs, part.side || 0, near ? 0.12 * SP : 0.4);
+            // 꼬리가 달린 음의 기둥 쪽에는 꼬리가 휘어 내려와 호처럼 보인다. 붙임줄은 그 반대쪽에 그린다.
+            // (기둥 방향이 서로 다르면 붙임줄이 어느 쪽에도 올 수 있으므로 양쪽을 다 본다. 두 성부가 한 오선을 쓰면 쪽이 이미 정해져 있다.)
+            const flagSide = prevEv.flags && !prevEv.beamed && prevEv.dir && prevEv.dir === e.dir ? -prevEv.dir : 0;
+            if (sameStaff) cov = arcCover(bar.staff.st, (a.y + b.y) / 2, a.x + M, b.x - M, bar.barXs, part.side || 0, near ? 0.12 * SP : 0.4, near && !part.side ? flagSide : 0);
             else {
               const st1 = prevBar.staff.st, st2 = bar.staff.st;
               const c1 = arcCover(st1, a.y, a.x + M, Math.min(st1.xR - 2, a.x + 3.5 * SP), prevBar.barXs, part.side || 0);
@@ -2759,12 +2859,13 @@
     const outParts = parts.map(part => ({
       clef: part.clef || 'G',
       bars: part.bars.map(bar => ({
-        repStart: bar.repStart, repEnd: bar.repEnd, final: bar.final, ending: bar.ending || 0, sum: bar.sum, fixed: bar.fixed || null, sysBreak: !!bar.sysBreak,
+        repStart: bar.repStart, repEnd: bar.repEnd, final: bar.final, ending: bar.ending || 0, sum: bar.sum, fixed: bar.fixed || null, sysBreak: !!bar.sysBreak, absent: !!bar.absent,
         ok: Math.abs(bar.sum - L) < 1e-6,
         ev: bar.events.map(e => Object.assign(e.type === 'rest' ? { rest: true, d: e.d }
           : e.heads.length > 1 ? { chord: e.heads.map(h => ({ s: h.step, alt: h.alt })).sort((a, b) => a.s - b.s), d: e.d, tie: !!e.tie }
             : { s: e.heads[0].step, alt: e.heads[0].alt, d: e.d, tie: !!e.tie }, e.fixed ? { fixed: e.fixed } : null)),
         _events: bar.events,
+        _at: bar.staff && bar.staff.S ? { x0: bar.x0, x1: bar.x1, top: bar.staff.S.st.top, bottom: bar.staff.S.st.bottom, xStart: bar.staff.S.xStart, xR: bar.staff.S.st.xR } : null,
       })),
     }));
     return { spacing: A.P.sp0, meter, fifths, parts: outParts, warnings, _A: A };

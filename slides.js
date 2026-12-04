@@ -1,0 +1,503 @@
+/* 악보 오려 쓰기 화면: 그림 열기 → 엔진으로 오선·마디줄 찾기 → 가사 읽기 → 가사 대본대로 악보 오리기 → 장 미리보기 → PPTX 받기.
+   오리기와 그리기는 cut.js, 가사 읽기는 lyrics.js, PPTX 쓰기는 pptx.js가 한다. 그림은 이 브라우저 밖으로 나가지 않는다.
+   가사 칸의 글이 대본이다: 적힌 차례가 부르는 차례이고, 한 줄이 악보 한 줄, 빈 줄이 장을 바꾸는 자리다.
+   도구는 줄마다 악보에서 그 줄이 적힌 자리를 찾아 오린다. 틀리게 찾았거나 못 찾은 줄은 원본에서 구간을 잡아 준다. */
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const { OUT_W, OUT_H } = SheetCut;
+  // pins: 사람이 잡아 준 구간(줄 이름표 → { from, to }), sel: 고른 줄의 이름표, pick: 구간을 잡는 중에 먼저 누른 글자 자리,
+  // cap: 쪽이 많아 뒤쪽을 읽지 않았을 때 그 알림
+  const st = { model: null, lines: 2, lyric: 1.6, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '' };
+  const say = t => { $('msg').textContent = t || ''; };
+  const HINT = '가사 칸의 한 줄이 악보 한 줄, 빈 줄이 장을 바꾸는 자리입니다. 줄을 고르면 원본에 그 구간이 보입니다.';
+  const hint = () => st.cap + HINT;
+  const HINT_SPAN = '양 끝을 끌거나, 원본에서 이 줄의 첫 글자와 끝 글자를 차례로 눌러 구간을 고칩니다.';
+
+  /* ---------- 악보 열기 ---------- */
+  // 고른 파일들을 연다. PDF이거나 그림이 여러 장이면 쪽들을 이어 붙인 긴 악보 한 장으로 연다
+  async function open(files) {
+    const list = [...(files || [])].filter(f => f && SheetPages.accepts(f));
+    if (!list.length) { say('그림이나 PDF 파일을 골라 주세요.'); return; }
+    let img, cap = '';
+    if (SheetPages.isBatch(list)) {
+      say('악보를 여는 중입니다.');
+      try { img = await SheetPages.read(list, (i, n) => say(`쪽을 펴는 중입니다. ${i}/${n}`)); } catch (e) { say(e.message); return; }
+      if (img.capped) cap = `전체 ${img.total}쪽 가운데 앞 ${img.pages}쪽만 읽었습니다. `;
+    } else {
+      let bmp;
+      try { bmp = await createImageBitmap(list[0]); } catch (e) { say('그림을 열지 못했습니다.'); return; }
+      // 아주 큰 사진은 줄여서 읽는다(엔진은 오선 간격을 스스로 맞춘다)
+      const k = Math.min(1, 4200 / Math.max(bmp.width, bmp.height));
+      const cv = document.createElement('canvas');
+      cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+      const ctx = cv.getContext('2d', { willReadFrequently: true });
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+      ctx.drawImage(bmp, 0, 0, cv.width, cv.height);
+      img = ctx.getImageData(0, 0, cv.width, cv.height);
+    }
+    say('악보를 읽는 중입니다.');
+    await new Promise(r => setTimeout(r, 30));
+    // 오선·마디줄 자리와 함께 붙임줄도 쓰므로 끝까지 읽는다
+    let R;
+    try { R = OMR.recognize(img); } catch (e) { say('악보를 읽다가 멈췄습니다.'); return; }
+    if (R.error) { say(R.error); return; }
+    const model = SheetCut.read(R._A, OMR, R);
+    if (!model.bars.length) { say('마디를 찾지 못했습니다.'); return; }
+    st.model = model; st.cap = cap; st.text = ''; st.pins = {}; st.moves = {}; st.sel = null; st.pick = null; $('lyricIn').value = '';
+    drawPage();
+    $('empty').hidden = true; $('stage').hidden = false;
+    replan();
+    readLyrics(model);
+  }
+  // 가사가 있는 마디(가사가 한 마디에도 없는 연주곡이면 모든 마디)
+  const sung = model => { const keep = model.bars.map(b => b.lyric); return keep.some(Boolean) ? keep : keep.map(() => true); };
+
+  // 가사 읽기: 다 읽으면 대본의 초안을 짜서 가사 칸에 적는다. 읽지 못하면 원본 가사 그림 그대로 장을 만든다
+  async function readLyrics(model) {
+    if (!self.SheetLyrics || !model.systems.some(s => s.blobs.some(row => row.some(b => !b.dash)))) return;
+    say('가사를 읽는 중입니다.');
+    try {
+      await SheetLyrics.read(model, (i, n) => { if (model === st.model) say(`가사를 읽는 중입니다. ${i}/${n}`); });
+    } catch (e) {
+      if (model === st.model) say('가사를 읽지 못했습니다. 읽은 글자가 없으면 가사의 줄을 악보에서 찾을 수 없습니다.');
+      return;
+    }
+    if (model !== st.model) return;
+    // 읽는 동안 가사 칸에 직접 쓴 글이 있으면 그 글을 둔다
+    if (!st.text.trim()) { const keep = sung(model); setText(SheetCut.draft(model, { lines: st.lines, lyric: st.lyric, keep, repeats: SheetCut.autoRepeats(model, keep), measure })); }
+    else replan();
+    if (!/찾지 못했|살펴보/.test($('msg').textContent)) say(hint());
+  }
+  function setText(t) { st.text = t; $('lyricIn').value = t; replan(); }
+
+  function drawPage() {
+    const { W, H, g0 } = st.model, cv = $('page');
+    cv.width = W; cv.height = H;
+    const img = new ImageData(W, H), d = img.data;
+    for (let i = 0; i < W * H; i++) { const v = g0[i]; d[i * 4] = v; d[i * 4 + 1] = v; d[i * 4 + 2] = v; d[i * 4 + 3] = 255; }
+    cv.getContext('2d').putImageData(img, 0, 0);
+  }
+
+  /* ---------- 원본 위의 표시 ---------- */
+  const pct = (v, total) => (100 * v / total).toFixed(3) + '%';
+  // 구간 한 조각이 원본에서 차지하는 세로 범위: 첫 가사 줄의 구간은 오선부터 그 줄까지, 아랫줄의 구간은 그 가사 줄만
+  function boxOf(g) {
+    const { SP, H } = st.model, s = st.model.systems[g.sys], r = s.rows[g.row];
+    if (!r) return [Math.max(0, s.top - 1.6 * SP), Math.min(H, s.bottom + 1.6 * SP)];
+    return g.row ? [r[0] - 3, r[1] + 3] : [Math.max(0, s.top - 1.6 * SP), r[1] + 3];
+  }
+  const chosen = () => (st.plan && st.plan.script ? st.plan.script.find(r => r.key === st.sel) : null);
+  function paintMarks() {
+    const { W, H, systems } = st.model, box = $('marks'), pl = st.plan;
+    box.textContent = '';
+    if (!pl.script) return;
+    const put = (cls, x, y, w, h) => {
+      const el = document.createElement('i');
+      el.className = cls;
+      el.style.cssText = `left:${pct(x, W)};top:${pct(y, H)};` + (w == null ? '' : `width:${pct(w, W)};`) + (h == null ? '' : `height:${pct(h, H)}`);
+      box.append(el);
+      return el;
+    };
+    // 줄마다 구간을 물들인다(같은 장의 줄은 같은 색). 고른 줄은 짙게, 양 끝에 손잡이
+    for (const r of pl.script) {
+      if (!r.ok) continue;
+      const on = r.key === st.sel;
+      r.span.forEach((g, n) => {
+        const [y0, y1] = boxOf(g);
+        const el = put('m-ln' + (on ? ' on' : '') + (r.weak ? ' weak' : ''), g.x0, y0, g.x1 - g.x0 + 1, y1 - y0);
+        el.dataset.tint = r.slide % 2;
+        // 두 군데에서 이어 붙인 줄에는 손잡이를 두지 않는다
+        if (!on || r.two) return;
+        if (n === 0) put('m-hand', g.x0, y0, null, y1 - y0).dataset.side = 'L';
+        if (n === r.span.length - 1) put('m-hand', g.x1, y0, null, y1 - y0).dataset.side = 'R';
+      });
+    }
+    // 구간을 잡는 중에 먼저 누른 글자
+    if (st.pick) {
+      const t = pl.tracks.find(q => q.sys === st.pick.sys && q.row === st.pick.row), r = systems[st.pick.sys].rows[st.pick.row];
+      if (t && t.slots[st.pick.i]) put('m-pick', t.slots[st.pick.i].x, r[0] - 3, null, r[1] - r[0] + 6);
+    }
+    // 틀렸을 수 있는 글자 밑에 줄을 긋는다
+    const seen = new Set();
+    for (const t of pl.tracks) for (const q of t.slots) {
+      if (!q.blob.unsure || seen.has(q.blob)) continue;
+      seen.add(q.blob);
+      put('m-q', q.blob.a, systems[t.sys].rows[t.row][1] + 2, q.blob.b - q.blob.a + 1, null);
+    }
+  }
+
+  // 화면의 한 점을 원본 좌표로
+  function pointOf(e) {
+    const r = $('stage').getBoundingClientRect(), { W, H } = st.model;
+    return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
+  }
+  // 점에서 가장 가까운 가사 줄(오선을 누르면 그 단의 첫 가사 줄)
+  function trackAt(pt) {
+    const { systems, SP } = st.model;
+    let best = null, d = 3 * SP;
+    for (const t of st.plan.tracks) {
+      const s = systems[t.sys], r = s.rows[t.row], top = t.row ? r[0] : s.top - 1.6 * SP;
+      const v = pt.y < top ? top - pt.y : pt.y > r[1] ? pt.y - r[1] : 0;
+      if (v < d) { d = v; best = t; }
+    }
+    return best;
+  }
+  // 점에서 가장 가까운 글자 자리 { sys, row, i }
+  function slotAt(pt) {
+    const t = trackAt(pt);
+    if (!t) return null;
+    let i = 0;
+    t.slots.forEach((q, k) => { if (Math.abs(q.x - pt.x) < Math.abs(t.slots[i].x - pt.x)) i = k; });
+    return { sys: t.sys, row: t.row, i };
+  }
+  // 줄의 구간을 사람이 정한다(먼저 오는 쪽이 처음이 되게 맞춘다)
+  function pin(key, a, b) {
+    if (a.sys > b.sys || (a.sys === b.sys && a.row === b.row && a.i > b.i)) [a, b] = [b, a];
+    if (a.sys === b.sys && a.row !== b.row) return;
+    st.pins[key] = { from: a, to: b };
+    replan();
+  }
+
+  // 손잡이 끌기: 고른 줄의 처음이나 끝을 그 가사 줄의 다른 글자로 옮긴다
+  let drag = null;
+  $('marks').addEventListener('pointerdown', e => {
+    const el = e.target.closest('.m-hand'), r = chosen();
+    if (!el || !r) return;
+    drag = { side: el.dataset.side, key: r.key, moved: false };
+    el.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  $('marks').addEventListener('pointermove', e => {
+    const r = chosen();
+    if (!drag || !r || r.key !== drag.key) return;
+    const end = drag.side === 'L' ? r.from : r.to, t = st.plan.tracks.find(q => q.sys === end.sys && q.row === end.row), x = pointOf(e).x;
+    // 왼쪽 손잡이는 그 오른쪽 첫 글자에서 시작하고, 오른쪽 손잡이는 그 왼쪽 마지막 글자에서 끝난다
+    const left = t.slots.filter(q => q.x < x).length, same = r.from.sys === r.to.sys && r.from.row === r.to.row;
+    let i = drag.side === 'L' ? Math.min(left, t.slots.length - 1) : Math.max(left - 1, 0);
+    if (same) i = drag.side === 'L' ? Math.min(i, r.to.i) : Math.max(i, r.from.i);
+    if (i === end.i) return;
+    drag.moved = true;
+    const at = { sys: end.sys, row: end.row, i };
+    st.pins[r.key] = drag.side === 'L' ? { from: at, to: r.to } : { from: r.from, to: at };
+    replan();
+  });
+  const letGo = () => { drag = null; };
+  $('marks').addEventListener('pointerup', letGo);
+  $('marks').addEventListener('pointercancel', letGo);
+  // 원본 누르기: 고른 줄의 첫 글자와 끝 글자를 차례로 눌러 구간을 잡는다
+  $('marks').addEventListener('click', e => {
+    if (!st.model || !st.plan.script || e.target.closest('.m-hand')) return;
+    if (!st.sel) { say('가사 칸이나 장에서 줄을 먼저 고르세요.'); return; }
+    const z = slotAt(pointOf(e));
+    if (!z) return;
+    if (!st.pick) { st.pick = z; paintMarks(); say('이 줄의 끝 글자를 누르세요.'); return; }
+    const a = st.pick;
+    st.pick = null;
+    pin(st.sel, a, z);
+    say(HINT_SPAN);
+  });
+  /* ---------- 줄 고르기 ---------- */
+  // 줄을 고르면 원본에 그 구간이, 장에서는 그 줄이 드러난다. where: 고른 곳('text' 가사 칸, 'slide' 장)
+  function select(key, where) {
+    st.sel = key; st.pick = null;
+    if (!st.model) return;
+    paintMarks(); gutter(); markLines();
+    const r = chosen();
+    if (!r) return;
+    if (!r.ok) { say('이 줄은 악보에서 찾지 못했습니다. 원본에서 이 줄의 첫 글자와 끝 글자를 차례로 누르면 잡힙니다.'); return; }
+    say(r.two ? '악보의 두 군데에서 이어 붙인 줄입니다. 따로 고치려면 가사 칸에서 두 줄로 나눠 적으세요.' : r.pinned ? '사람이 잡은 구간입니다. 장 밑의 다시 찾기를 누르면 도구가 찾은 자리로 돌아갑니다.' : r.weak ? '자리가 맞는지 살펴보세요. ' + HINT_SPAN : HINT_SPAN);
+    const on = $('marks').querySelector('.m-ln.on');
+    if (on) on.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (where === 'text' && $('out').children[r.slide]) $('out').children[r.slide].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  function markLines() {
+    for (const el of $('out').querySelectorAll('.ln')) el.classList.toggle('sel', el.dataset.key === 'L' + st.sel);
+  }
+  // 가사 칸 왼쪽 여백: 못 찾은 줄과 살펴볼 줄에 점을 찍고, 고른 줄에 금을 긋는다
+  function gutter() {
+    const box = $('gut'), ta = $('lyricIn'), cs = getComputedStyle(ta), lh = parseFloat(cs.lineHeight), top = parseFloat(cs.paddingTop);
+    box.textContent = '';
+    if (!st.plan || !st.plan.script) return;
+    for (const r of st.plan.script) {
+      const cls = (!r.ok ? 'lost' : r.weak ? 'weak' : '') + (r.key === st.sel ? ' on' : '');
+      if (!cls.trim()) continue;
+      const el = document.createElement('i');
+      el.className = cls;
+      el.style.top = (top + r.row * lh - ta.scrollTop) + 'px';
+      el.style.height = lh + 'px';
+      box.append(el);
+    }
+  }
+  $('lyricIn').addEventListener('scroll', gutter);
+  // 가사 칸에서 글자를 놓는 곳(커서)이 있는 줄을 고른다
+  const caret = () => {
+    if (!st.plan || !st.plan.script) return;
+    const ta = $('lyricIn'), row = ta.value.slice(0, ta.selectionStart).split('\n').length - 1, r = st.plan.script.find(q => q.row === row);
+    if (r && r.key !== st.sel) select(r.key, 'text');
+  };
+  for (const ev of ['click', 'keyup']) $('lyricIn').addEventListener(ev, caret);
+
+  /* ---------- 장 짜기와 미리보기 ---------- */
+  // 가사 글자: 굵은 고딕으로 쓴다. 폭 재기와 그리기에 같은 글꼴을 쓴다
+  const LYRIC_FACE = '"Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", "Nanum Gothic", "Noto Sans CJK KR", sans-serif';
+  const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const widths = new Map(), glyphs = new Map();
+  function measure(s) {
+    let w = widths.get(s);
+    if (w === undefined) { pen.font = `700 100px ${LYRIC_FACE}`; w = pen.measureText(s).width / 100; widths.set(s, w); }
+    return w;
+  }
+  function glyph(s, px) {
+    const key = px + '|' + s;
+    let g = glyphs.get(key);
+    if (g) return g;
+    if (glyphs.size > 600) glyphs.clear();
+    const w = Math.max(1, Math.ceil(measure(s) * px) + 4), h = Math.ceil(px * 1.2);
+    pen.canvas.width = w; pen.canvas.height = h;
+    pen.font = `700 ${px}px ${LYRIC_FACE}`; pen.textBaseline = 'alphabetic'; pen.textAlign = 'center'; pen.fillStyle = '#000';
+    pen.fillText(s, w / 2, Math.round(px * 0.9));
+    const d = pen.getImageData(0, 0, w, h).data, alpha = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) alpha[i] = d[i * 4 + 3] / 255;
+    g = { alpha, w, h };
+    glyphs.set(key, g);
+    return g;
+  }
+  // 글꼴이 늦게 오면 폭을 다시 재어 한 번 더 짠다
+  if (document.fonts && document.fonts.load) document.fonts.load(`700 40px ${LYRIC_FACE}`, '가A').then(() => { widths.clear(); glyphs.clear(); replan(); }, () => {});
+
+  // 대본에서 살펴볼 줄을 알린다
+  function report() {
+    const sc = st.plan.script;
+    if (!sc) return;
+    const lost = sc.filter(r => !r.ok).map(r => r.row + 1), weak = sc.filter(r => r.weak).map(r => r.row + 1), notes = [];
+    if (lost.length) notes.push(`가사 ${lost.join('·')}번째 줄을 악보에서 찾지 못했습니다. 그 줄을 고르고 원본에서 첫 글자와 끝 글자를 누르면 잡힙니다.`);
+    if (weak.length) notes.push(`가사 ${weak.join('·')}번째 줄은 자리가 맞는지 살펴보세요.`);
+    if (notes.length) say(notes.join(' ')); else if (/찾지 못했|살펴보/.test($('msg').textContent)) say(hint());
+  }
+
+  // 제목: 첫 장 위쪽 제목 자리에 굵은 명조로 쓴다
+  async function titleLayer() {
+    const text = st.title.trim();
+    if (!text) return null;
+    const font = '700 78px "Gowun Batang", "Nanum Myeongjo", "AppleMyungjo", "Batang", serif';
+    try { await document.fonts.load(font, text); } catch (e) { /* 글꼴을 못 불러오면 기본 명조로 쓴다 */ }
+    const w = OUT_W, h = Math.round(OUT_H * 0.167);
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.font = font; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = '#000';
+    ctx.fillText(text, 52, h - 46, w - 104);
+    const d = ctx.getImageData(0, 0, w, h).data, alpha = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) alpha[i] = d[i * 4 + 3] / 255;
+    return { alpha, w, h, x: 0, y: 0 };
+  }
+
+  // 가사 글이 있으면 그 글을 대본으로 짜고, 없으면 원본 가사 그림 그대로 가로에 맞춰 나눈다
+  function replan() {
+    if (!st.model) return;
+    if (st.text.trim()) st.plan = SheetCut.planScript(st.model, { text: st.text, lines: st.lines, lyric: st.lyric, chords: st.chords, measure, pins: st.pins });
+    else { const keep = sung(st.model); st.plan = SheetCut.plan(st.model, { lines: st.lines, lyric: st.lyric, chords: st.chords, keep, repeats: SheetCut.autoRepeats(st.model, keep) }); }
+    if (st.sel && !chosen()) { st.sel = null; st.pick = null; }
+    paintMarks(); gutter();
+    layout();
+  }
+  // 장 목록을 다시 놓고 그린다
+  function layout() {
+    const epoch = ++st.epoch, out = $('out'), n = st.plan.slides.length, scripted = !!st.plan.script;
+    while (out.children.length > n) out.lastChild.remove();
+    while (out.children.length < n) {
+      const fig = document.createElement('figure'); fig.className = 'slide';
+      const pic = document.createElement('div'); pic.className = 'pic';
+      const cv = document.createElement('canvas'); cv.width = OUT_W; cv.height = OUT_H;
+      pic.append(cv);
+      const cap = document.createElement('figcaption');
+      for (const [act, label] of [['up', '위로'], ['down', '아래로'], ['copy', '한 번 더'], ['cut', '빼기'], ['home', '제자리'], ['find', '다시 찾기']]) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.dataset.act = act; b.textContent = label;
+        cap.append(b);
+      }
+      cap.append(document.createElement('b'));
+      fig.append(pic, cap); out.append(fig);
+    }
+    st.list = st.plan.slides.map((_, i) => i);
+    st.list.forEach(p => {
+      const cap = out.children[p].lastChild, [up, down, copy, cut] = cap.children;
+      cap.lastChild.textContent = p + 1;
+      // 장을 옮기고 겹쳐 넣고 빼는 것은 대본의 줄을 옮기는 일이다
+      for (const b of [up, down, copy, cut]) b.hidden = !scripted;
+      up.disabled = p === 0; down.disabled = p === n - 1;
+      grips(p);
+    });
+    st.done = new Array(n).fill(false);
+    $('count').textContent = n ? `${n}장` : '';
+    $('save').disabled = !n;
+    if (!n) say(scripted ? '가사의 줄을 악보에서 하나도 찾지 못했습니다.' : '넣을 마디가 없습니다.'); else report();
+    paint(epoch);
+  }
+  // 줄 손잡이: 장 그림 위에 줄마다 놓인 칸. 누르면 그 줄을 고르고, 잡고 끌면 그 줄이 장 안에서 옮겨진다
+  function grips(p) {
+    const fig = $('out').children[p], pic = fig.firstChild;
+    for (const el of pic.querySelectorAll('.ln')) el.remove();
+    const spots = SheetCut.place(st.plan, p, st.moves);
+    for (const q of spots) {
+      const el = document.createElement('i');
+      el.className = 'ln' + (q.key === 'L' + st.sel ? ' sel' : ''); el.dataset.key = q.key;
+      el.style.cssText = `left:${100 * q.x / OUT_W}%;top:${100 * q.y / OUT_H}%;width:${100 * q.w / OUT_W}%;height:${100 * q.h / OUT_H}%`;
+      pic.append(el);
+    }
+    // 제자리는 옮긴 줄이 있는 장에만, 다시 찾기는 사람이 구간을 잡은 줄이 있는 장에만 있다
+    fig.lastChild.children[4].hidden = !spots.some(q => st.moves[q.key]);
+    fig.lastChild.children[5].hidden = !spots.some(q => st.pins[q.key.slice(1)]);
+  }
+  const draw = (p, title) => SheetCut.render(st.model, st.plan, p, { chords: st.chords, outline: st.edge ? 4 : 0, invert: st.invert, moves: st.moves, title: p === 0 ? title : null, glyph });
+  // 한 장을 다시 그린다
+  async function repaint(p) {
+    const title = await titleLayer();
+    $('out').children[p].querySelector('canvas').getContext('2d').putImageData(new ImageData(draw(p, title), OUT_W, OUT_H), 0, 0);
+    grips(p);
+  }
+  let hold = null;
+  $('out').addEventListener('pointerdown', e => {
+    const el = e.target.closest('.ln');
+    if (!el || !st.plan) return;
+    const pic = el.parentNode, k = OUT_W / pic.clientWidth;
+    hold = { el, k, x: e.clientX, y: e.clientY, dx: 0, dy: 0, p: [...$('out').children].indexOf(pic.parentNode) };
+    // 화면 밖으로 나가지 않는 범위
+    hold.lim = [-el.offsetLeft * k, (pic.clientWidth - el.offsetLeft - el.offsetWidth) * k, -el.offsetTop * k, (pic.clientHeight - el.offsetTop - el.offsetHeight) * k];
+    el.setPointerCapture(e.pointerId); el.classList.add('on');
+    e.preventDefault();
+  });
+  $('out').addEventListener('pointermove', e => {
+    if (!hold) return;
+    const h = hold;
+    h.dx = Math.max(h.lim[0], Math.min(h.lim[1], (e.clientX - h.x) * h.k));
+    h.dy = Math.max(h.lim[2], Math.min(h.lim[3], (e.clientY - h.y) * h.k));
+    h.el.style.transform = `translate(${h.dx / h.k}px, ${h.dy / h.k}px)`;
+  });
+  const drop = () => {
+    if (!hold) return;
+    const h = hold, key = h.el.dataset.key, was = st.moves[key] || [0, 0];
+    hold = null;
+    h.el.classList.remove('on');
+    // 끌지 않고 누른 줄은 고른다
+    if (Math.abs(h.dx) < 2 && Math.abs(h.dy) < 2) { h.el.style.transform = ''; if (st.plan.script) select(key.slice(1), 'slide'); return; }
+    st.moves[key] = [Math.round(was[0] + h.dx), Math.round(was[1] + h.dy)];
+    repaint(h.p);
+  };
+  $('out').addEventListener('pointerup', drop);
+  $('out').addEventListener('pointercancel', drop);
+  // 장이 대본에서 차지하는 줄들(가사 칸의 첫 줄과 끝 줄)
+  const rowsOf = p => { const rows = st.plan.script.filter(r => r.slide === p).map(r => r.row); return [Math.min(...rows), Math.max(...rows)]; };
+  $('out').addEventListener('click', e => {
+    const b = e.target.closest('button[data-act]');
+    if (!b || !st.plan) return;
+    const p = [...$('out').children].indexOf(b.closest('.slide')), act = b.dataset.act;
+    if (act === 'home') {
+      for (const ln of st.plan.slides[p]) delete st.moves[ln.key];
+      repaint(p);
+      return;
+    }
+    if (!st.plan.script) return;
+    if (act === 'find') {
+      for (const ln of st.plan.slides[p]) delete st.pins[ln.key.slice(1)];
+      st.pick = null;
+      replan();
+      return;
+    }
+    // 장을 옮기고 겹쳐 넣고 빼는 것은 대본의 줄 묶음을 옮기고 베끼고 지우는 일이다
+    const rows = st.text.split('\n'), paged = rows.some((r, i) => !r.trim() && i > 0 && i < rows.length - 1);
+    const swap = q => {                       // q번째 장과 그다음 장을 맞바꾼다
+      const [a0, a1] = rowsOf(q), [b0, b1] = rowsOf(q + 1);
+      return rows.slice(0, a0).concat(rows.slice(b0, b1 + 1), rows.slice(a1 + 1, b0), rows.slice(a0, a1 + 1), rows.slice(b1 + 1));
+    };
+    const [r0, r1] = rowsOf(p);
+    let next = null;
+    if (act === 'up' && p > 0) next = swap(p - 1);
+    else if (act === 'down' && p < st.plan.slides.length - 1) next = swap(p);
+    else if (act === 'copy') next = rows.slice(0, r1 + 1).concat(paged ? [''] : [], rows.slice(r0, r1 + 1), rows.slice(r1 + 1));
+    else if (act === 'cut') {
+      const a = paged && r0 > 0 && !rows[r0 - 1].trim() ? r0 - 1 : r0, z = a === r0 && paged && rows[r1 + 1] !== undefined && !rows[r1 + 1].trim() ? r1 + 1 : r1;
+      next = rows.slice(0, a).concat(rows.slice(z + 1));
+    }
+    if (next) setText(next.join('\n'));
+  });
+  async function paint(epoch) {
+    const title = await titleLayer();
+    for (const p of st.list) {
+      await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+      if (epoch !== st.epoch) return;
+      $('out').children[p].querySelector('canvas').getContext('2d').putImageData(new ImageData(draw(p, title), OUT_W, OUT_H), 0, 0);
+      st.done[p] = true;
+    }
+  }
+
+  /* ---------- PPTX 받기 ---------- */
+  async function save() {
+    if (!st.plan || !st.list || !st.list.length) return;
+    const epoch = st.epoch;
+    $('save').disabled = true; say('PPT를 만드는 중입니다.');
+    while (st.done.some(d => !d)) { await new Promise(r => setTimeout(r, 80)); if (epoch !== st.epoch) { $('save').disabled = false; return; } }
+    const pngs = [];
+    for (const fig of $('out').children) {
+      const blob = await new Promise(r => fig.querySelector('canvas').toBlob(r, 'image/png'));
+      pngs.push(new Uint8Array(await blob.arrayBuffer()));
+    }
+    const name = (st.title.trim().replace(/[\\/:*?"<>|]/g, ' ') || '악보') + ' Wide.pptx';
+    try {
+      await deliver(SheetPPTX.build(pngs, { bg: st.bg === '#000000' ? '000000' : 'FFFFFF' }), name);
+      say(`${pngs.length}장을 PPT로 받았습니다.`);
+    } catch (e) {
+      say(e && e.code === 'declined' ? '받기를 취소했습니다.' : 'PPT를 받지 못했습니다.');
+    }
+    $('save').disabled = false;
+  }
+  // 파일 건네기: 아티팩트 안에서는 그쪽의 받기 창으로, 그 밖에서는 브라우저 내려받기로
+  async function deliver(bytes, name) {
+    const type = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+    let dl = null;
+    if (window.claude && typeof window.claude.use === 'function') { try { dl = await window.claude.use('downloads'); } catch (e) { dl = null; } }
+    if (dl) { await dl.save({ filename: name, data: new Blob([bytes], { type }) }); return; }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bytes], { type }));
+    a.download = name;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+
+  /* ---------- 조작 ---------- */
+  $('openBtn').onclick = () => $('pick').click();
+  $('pick').onchange = e => { open(e.target.files); e.target.value = ''; };
+  const src = document.querySelector('.sheet');
+  addEventListener('dragover', e => { e.preventDefault(); src.classList.add('over'); });
+  addEventListener('dragleave', () => src.classList.remove('over'));
+  addEventListener('drop', e => { e.preventDefault(); src.classList.remove('over'); open(e.dataTransfer.files); });
+  addEventListener('paste', e => {
+    if (e.target === $('titleIn') || e.target === $('lyricIn')) return;
+    const got = [...(e.clipboardData ? e.clipboardData.files : [])];
+    if (got.length) open(got);
+  });
+  const swatch = bg => {
+    for (const o of document.querySelectorAll('.swatches button')) o.setAttribute('aria-pressed', String(o.dataset.bg === bg));
+    st.bg = bg;
+    $('out').style.setProperty('--bg', bg);
+  };
+  for (const b of document.querySelectorAll('.swatches button')) b.onclick = () => swatch(b.dataset.bg);
+  const toggle = (id, key, then) => { $(id).onclick = () => { st[key] = !st[key]; $(id).setAttribute('aria-pressed', String(st[key])); if (then) then(); replan(); }; };
+  toggle('tgChords', 'chords'); toggle('tgEdge', 'edge');
+  // 흰 악보는 검은 바탕에, 검은 악보는 흰 바탕에 놓이도록 바탕도 함께 바꾼다
+  toggle('tgInvert', 'invert', () => swatch(st.invert ? '#000000' : '#ffffff'));
+  // 장당 줄 수를 바꾸면 대본의 장 바꿈(빈 줄)을 그 수마다 다시 놓는다
+  const setLines = n => {
+    st.lines = Math.max(1, Math.min(4, n)); $('lVal').textContent = st.lines;
+    if (st.text.trim()) setText(SheetCut.repage(st.text, st.lines, measure)); else replan();
+  };
+  $('lDn').onclick = () => setLines(st.lines - 1);
+  $('lUp').onclick = () => setLines(st.lines + 1);
+  const setLyric = v => { st.lyric = Math.max(1, Math.min(2.4, Math.round(v * 10) / 10)); $('fVal').textContent = st.lyric.toFixed(1); replan(); };
+  $('fDn').onclick = () => setLyric(st.lyric - 0.2);
+  $('fUp').onclick = () => setLyric(st.lyric + 0.2);
+  let typing = 0;
+  $('titleIn').oninput = e => { st.title = e.target.value; clearTimeout(typing); typing = setTimeout(replan, 350); };
+  $('lyricIn').oninput = e => { st.text = e.target.value; clearTimeout(typing); typing = setTimeout(() => { replan(); caret(); }, 350); };
+  $('save').onclick = save;
+})();

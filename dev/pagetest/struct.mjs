@@ -16,7 +16,6 @@ const setSong = async t => { if (await page.locator('#io').isHidden()) await pag
 const vis = () => page.evaluate(() => [...document.querySelectorAll('.foot .bar')].filter(b => !b.hidden).map(b => b.id).join(','));
 await setSong("제목 시험\n박자 4/4\n빠르기 200\n도 레 미 파 솔 라 시 도' | 레' 미' 파' 솔' | 도 레 미 파 ||");
 await page.click('#tgIo');
-await page.click('#mEdit');
 console.log('처음', await body(), '| 넘침 표시', await page.evaluate(() => [...document.querySelectorAll('.bn.over')].map(e => e.textContent).join()));
 const center = async sel => { const b = await page.locator(sel).first().boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
 // 음 뒤에 마디줄
@@ -52,7 +51,6 @@ await page.click('#title'); await page.keyboard.press('Control+a'); await page.k
 console.log('제목 →', (await page.evaluate(() => document.getElementById('src').value)).split('\n')[0], '/', await page.evaluate(() => document.getElementById('title').textContent));
 await page.screenshot({ path: 'struct1.png', clip: { x: 0, y: 0, width: 1100, height: 300 } });
 // 재생 차례 확인(도돌이·괄호가 먹는지)
-await page.click('#mListen');
 await page.click('#play');
 const seen = [];
 for (let i = 0; i < 70; i++) { await page.waitForTimeout(60); const on = await page.evaluate(() => [...document.querySelectorAll('.nt.on')].map(e => +e.dataset.n)); for (const n of on) if (seen[seen.length - 1] !== n) seen.push(n); }

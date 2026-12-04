@@ -7,13 +7,13 @@ const mk = async (w, h, touch) => { const ctx = await browser.newContext({ viewp
 const page = await mk(1100, 800);
 const txt = () => page.evaluate(() => document.getElementById('src').value.split('\n').slice(3).join(' / '));
 const st = () => page.evaluate(() => ({ sel: [...document.querySelectorAll('.nt.sel')].map(e => e.dataset.n), lack: [...document.querySelectorAll('.bn.lack')].map(e => e.textContent), over: [...document.querySelectorAll('.bn.over')].map(e => e.textContent), gaps: document.querySelectorAll('.gap').length, overNotes: document.querySelectorAll('.nt.over').length, pressed: [...document.querySelectorAll('#tools button[aria-pressed="true"]')].map(e => e.textContent) }));
-const setSong = async t => { if (await page.locator('#io').isHidden()) await page.click('#tgIo'); await page.fill('#src', t); await page.click('#xApply'); await page.waitForTimeout(300); await page.click('#tgIo'); await page.click('#mEdit'); };
-console.log('듣기 상태에서 보이는 아래 버튼', await page.evaluate(() => [...document.querySelectorAll('.foot button')].filter(b => b.offsetParent).map(b => b.textContent).join(' ')));
+const setSong = async t => { if (await page.locator('#io').isHidden()) await page.click('#tgIo'); await page.fill('#src', t); await page.click('#xApply'); await page.waitForTimeout(300); await page.click('#tgIo'); };
+console.log('아래 버튼', await page.evaluate(() => [...document.querySelectorAll('.foot button')].filter(b => b.offsetParent).map(b => b.textContent).join(' ')));
 await setSong("제목 시험\n박자 4/4\n빠르기 200\n도 레 미 파 | 솔 라 시 도' | 레' 미' 파' 솔' ||");
-console.log('고치기 상태에서 보이는 아래 버튼', await page.evaluate(() => [...document.querySelectorAll('.foot button')].filter(b => b.offsetParent).map(b => b.textContent).join(' ')));
 const box = async n => page.locator(`.nt[data-n="${n}"] .hd`).first().boundingBox();
-// 고르기와 끌기
+// 고르기와 끌기: 처음 누를 때는 고르기만 하고, 고른 음을 다시 잡아 끈다
 let b = await box(2);
+await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
 await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await page.mouse.down(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 - 10, { steps: 4 }); await page.mouse.up();
 console.log('미를 두 칸 위로 끌기 →', await txt(), JSON.stringify((await st()).sel));
 await page.keyboard.press('ArrowDown'); console.log('아래 화살표 →', await txt());
@@ -37,11 +37,10 @@ await page.keyboard.press('Delete'); console.log('지우기 →', await txt(), J
 await page.screenshot({ path: 'edit1.png', clip: { x: 0, y: 0, width: 1100, height: 330 } });
 await page.screenshot({ path: 'edit1b.png', clip: { x: 0, y: 700, width: 1100, height: 100 } });
 // 들어보기와 듣기로 돌아가기
-await page.click('#ePlay'); await page.waitForTimeout(500);
-console.log('들어보기', await page.evaluate(() => document.getElementById('ePlay').textContent + ' / 밝혀진 음 ' + document.querySelectorAll('.nt.on').length));
-await page.click('#ePlay');
-await page.click('#mListen');
-console.log('듣기로', await page.evaluate(() => [...document.querySelectorAll('.foot button')].filter(b => b.offsetParent).map(b => b.textContent).join(' ')));
+await page.click('#play'); await page.waitForTimeout(500);
+console.log('고른 음부터 재생', await page.evaluate(() => document.getElementById('play').textContent + ' / 밝혀진 음 ' + document.querySelectorAll('.nt.on').length));
+await page.click('#play');
+console.log('멈춘 뒤 아래 버튼', await page.evaluate(() => [...document.querySelectorAll('.foot button')].filter(b => b.offsetParent).map(b => b.textContent).join(' ')));
 await page.click('#tgSound'); console.log('소리 설정 펼침', await page.evaluate(() => [...document.querySelectorAll('#sound .lb')].filter(b => b.offsetParent).map(b => b.textContent).join(' ')));
 await page.screenshot({ path: 'edit2.png', clip: { x: 0, y: 640, width: 1100, height: 160 } });
 // 사진 읽기: 고친 음 표시(악보 사진 경로를 SCORE_IMAGE 환경 변수로 주었을 때만)
@@ -53,7 +52,6 @@ if (process.env.SCORE_IMAGE) {
 }
 // 폰: 터치로 고르고 끌기
 const ph = await mk(390, 780, true);
-await ph.click('#mEdit');
 const hb = await ph.locator('.nt[data-n="1"] .hd').first().boundingBox();
 const before = await ph.evaluate(() => document.getElementById('src').value);
 await ph.touchscreen.tap(hb.x + hb.width / 2, hb.y + hb.height / 2);

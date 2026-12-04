@@ -1,0 +1,1751 @@
+/* 악보 오려 쓰기: 엔진(omr.js)이 찾은 오선·마디줄 자리로 악보 그림을 오려 16:9 화면 장으로 다시 앉힌다.
+   음높이·길이 인식 결과는 쓰지 않는다. 화면에 나가는 악보는 원본 그림 그대로이고, 가사는 새로 쓴 글자로 넣는다.
+   브라우저에서는 전역 SheetCut, Node에서는 require('./cut.js'). DOM을 쓰지 않는다.
+
+   read(A, OMR, score) 엔진의 analyze 결과에서 단(오선)·마디·가사 줄·가사 글자 자리·오선 위 글자를 읽는다.
+                  score(recognize 결과)를 주면 붙임줄로 이어 받는 음표의 자리도 읽는다
+   draft(model,o) 읽어 낸 가사 글자(덩이마다 blob.text)로 가사 대본의 초안을 짠다. 줄은 구절 끝에서 나눈다
+   planScript(model, o) 가사 대본대로 짠다: 대본의 줄마다 악보에서 그 줄이 적힌 자리를 찾아 오리고, 대본의 글자를 새로 써 넣는다
+   plan(model, o) 가사 글 없이 넣을 마디들을 가로에 맞춰 줄과 장으로 짠다(원본 가사 그림 그대로). 초안을 짤 때도 쓴다
+   place(...)     장 안에서 줄마다 놓이는 자리를 돌려준다(사람이 옮긴 만큼을 더해서)
+   render(...)    장 하나를 1920×1080 RGBA(투명 바탕, 검은 획과 흰 테두리 또는 그 반대)로 그린다
+
+   줄의 모양 규칙
+    - 음자리표와 조표는 장마다 첫 줄에만 둔다(첫 줄이 단 중간에서 시작하면 그 단의 것을 앞에 붙인다)
+    - 줄이 마디 경계에서 바뀌면 윗줄 끝과 아랫줄 처음을 모두 세로줄로 닫는다
+    - 줄이 마디 중간에서 바뀌면 오선만 끊는다 */
+(function (root) {
+  'use strict';
+
+  const OUT_W = 1920, OUT_H = 1080;
+  const CONTENT_TOP = 196;      // 악보가 시작하는 높이. 그 위(높이의 16.7%)는 제목 자리
+  const MARGIN_X = 44, MARGIN_BOTTOM = 70;
+  const MAX_SCALE = 3.4;        // 엔진 좌표(오선 간격 16) 기준 최대 확대
+
+  /* ---------- 1. 악보 구조 읽기 ---------- */
+
+  // 가로 범위 [x0,x1]에서 줄마다 잉크가 있는지(skip에 표시된 화소는 없는 것으로 친다)
+  function rowsWithInk(bin, W, y0, y1, x0, x1, skip) {
+    const out = new Uint8Array(Math.max(0, y1 - y0 + 1));
+    for (let y = y0; y <= y1; y++) {
+      const o = y * W;
+      for (let x = x0; x <= x1; x++) if (bin[o + x] && !(skip && skip[o + x])) { out[y - y0] = 1; break; }
+    }
+    return out;
+  }
+  // 잉크가 있는 줄 묶음(빈 줄이 minGap개 이상이면 갈라진다)
+  function clusters(has, y0, minGap) {
+    const out = [];
+    let a = -1, gap = 0;
+    for (let i = 0; i <= has.length; i++) {
+      const on = i < has.length && has[i];
+      if (on) { if (a < 0) a = i; gap = 0; }
+      else if (a >= 0 && (++gap >= minGap || i === has.length)) { out.push([y0 + a, y0 + i - gap]); a = -1; gap = 0; }
+    }
+    return out;
+  }
+  // 글자 한 자의 폭: 덩이 너비들이 그 폭의 정수 배에 가장 잘 맞는 값
+  function glyphPitch(widths, rowH) {
+    let best = 0.87 * rowH, cost = Infinity;
+    if (widths.length < 4) return best;
+    for (let em = 0.6 * rowH; em <= 1.2 * rowH; em += 0.5) {
+      let c = 0;
+      for (const w of widths) { const u = (w + 0.1 * em) / em; c += Math.abs(u - Math.max(1, Math.round(u))); }
+      if (c < cost - 1e-9) { cost = c; best = em; }
+    }
+    return best;
+  }
+
+  function read(A, OMR, score) {
+    const SP = OMR.SP, { W, H } = A, bin = A.P.bin, g0 = A.P.g0;
+    const per = A.per.slice().sort((a, b) => a.st.top - b.st.top);
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    const minGap = Math.max(2, Math.round(0.3 * SP));
+
+    // 밝기 기준: 가장 짙은 잉크(하위 1%)와 바탕(60%)
+    const hist = new Uint32Array(256);
+    for (let i = 0; i < g0.length; i += 3) hist[g0[i]]++;
+    const total = Math.ceil(g0.length / 3);
+    let acc = 0, black = 0, white = 255;
+    for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= total * 0.01) { black = v; break; } }
+    acc = 0;
+    for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc >= total * 0.6) { white = v; break; } }
+
+    const cc = OMR.components(bin, W, H, 0, 0, W - 1, H - 1);
+    // 떠 있는 덩어리가 호(붙임줄·이음줄)이거나 음표인지
+    const isArc = c => { const w = c.x1 - c.x0 + 1; return w >= 1.3 * SP && c.area / w <= 0.4 * SP && c.y1 - c.y0 + 1 <= 1.6 * SP; };
+    const isNote = (c, S) => {
+      const stems = S.stems || [], wholes = S.wholes || [];
+      return stems.some(m => m.v.x >= c.x0 - 2 && m.v.x <= c.x1 + 2 && m.v.y1 >= c.y0 && m.v.y0 <= c.y1)
+        || stems.some(m => m.heads.some(hd => hd.x >= c.x0 - 2 && hd.x <= c.x1 + 2 && hd.y >= c.y0 - 2 && hd.y <= c.y1 + 2))
+        || wholes.some(wn => wn.x >= c.x0 - 2 && wn.x <= c.x1 + 2 && wn.y >= c.y0 - 2 && wn.y <= c.y1 + 2);
+    };
+
+    // 아래쪽: 오선 밑에서 글자일 수 있는 잉크만 골라 줄 묶음을 찾는다. 오선에 이어진 덩어리(낮은 음표와 그 기둥),
+    // 음표·호·긴 줄(다음 단의 도돌이 묶음표)은 글자가 아니다. 낮은 음표가 가사 높이까지 내려와도 가사 줄이 따로 잡힌다
+    const note = new Uint8Array(W * H);           // 가사 줄 높이에 걸친, 글자가 아닌 잉크
+    const lower = per.map((S, i) => {
+      const st = S.st, next = per[i + 1];
+      const x0 = clamp(Math.round(st.xL - 0.5 * SP), 0, W - 1), x1 = clamp(Math.round(st.xR + 0.5 * SP), 0, W - 1);
+      const top = Math.round(st.top), bottom = Math.round(st.bottom);
+      const dnLimit = clamp(Math.round(next ? next.st.top - 0.5 * SP : bottom + 13 * SP), 0, H - 1);
+      const kinds = new Map();                    // 덩어리마다 0 음표 쪽, 1 글자, 2 호(글자의 가로획일 수도 있다)
+      const kindOf = id => {
+        let k = kinds.get(id);
+        if (k === undefined) {
+          const c = cc.comps[id], w = c.x1 - c.x0 + 1;
+          k = c.y0 <= bottom + 0.2 * SP || (next && c.y1 >= next.st.top - 0.2 * SP) || isNote(c, S) || (next && isNote(c, next))
+            || (w >= 5 * SP && c.area / w <= 0.4 * SP) ? 0 : isArc(c) ? 2 : 1;
+          kinds.set(id, k);
+        }
+        return k;
+      };
+      // 줄마다 글자 잉크가 있는 칸 수(가로를 4칸 폭으로 나눈 칸)
+      const win = 4 * SP, wide = new Uint8Array(dnLimit - bottom + 1), seen = new Uint8Array(Math.ceil((x1 - x0 + 1) / win)), arcs = new Set();
+      for (let y = bottom; y <= dnLimit; y++) {
+        const o = y * W;
+        seen.fill(0);
+        for (let x = x0; x <= x1; x++) {
+          const id = cc.lab[o + x];
+          if (!id) continue;
+          const k = kindOf(id);
+          if (k === 1) { const b = Math.floor((x - x0) / win); if (!seen[b]) { seen[b] = 1; wide[y - bottom]++; } }
+          else if (k === 0) note[o + x] = 1; else arcs.add(id);
+        }
+      }
+      const any = clusters(rowsWithInk(bin, W, bottom, dnLimit, x0, x1), bottom, minGap);
+      return { S, st, top, bottom, x0, x1, dnLimit, wide, arcs, any, kindOf, found: clusters(wide, bottom, minGap) };
+    });
+    // 가사 한 줄의 높이(어림): 글자 줄답게 생긴 묶음 높이의 가운데 값
+    const tall = [];
+    for (const q of lower) for (const c of q.found) { const h = c[1] - c[0] + 1; if (h >= 1.5 * SP && h <= 3.5 * SP) tall.push(h); }
+    tall.sort((a, b) => a - b);
+    const rowGuess = tall.length ? tall[tall.length >> 1] : 2.5 * SP;
+
+    // 그 묶음 가운데 오선 밑으로 고르게 이어지는 줄들이 가사다(1절·2절이 줄마다).
+    // 멀리 떨어진 줄(다음 단의 코드 이름, 쪽 아래 글)은 가사가 아니다
+    const systems = lower.map((q, i) => {
+      const { S, st, top, bottom, x0, x1, dnLimit, wide } = q, next = per[i + 1];
+      const letters = y => { const o = y * W; for (let x = x0; x <= x1; x++) { const id = cc.lab[o + x]; if (id && !note[o + x] && q.kindOf(id) === 1) return true; } return false; };
+      // 두 줄이 옆에 적힌 글(가사 줄 사이 높이의 지시문) 때문에 한 묶음이 됐으면, 가운데쯤에서 글자가 드문 줄들을 찾아 가른다.
+      // 그 줄들의 한가운데를 가로지르는 덩어리는 가사가 아니므로 지운다
+      const found = [];
+      for (const c of q.found) {
+        const h = c[1] - c[0] + 1, n = h >= 1.7 * rowGuess ? Math.max(2, Math.round(h / (1.15 * rowGuess))) : 1;
+        let a = c[0], peak = 0;
+        for (let y = c[0]; y <= c[1]; y++) peak = Math.max(peak, wide[y - bottom]);
+        const sparse = y => wide[y - bottom] <= 0.4 * peak;
+        for (let k = 1; k < n; k++) {
+          const mid = Math.round(c[0] + k * h / n), reach = Math.round(0.35 * rowGuess);
+          let at = -1;
+          for (let d = 0; d <= reach && at < 0; d++) for (const y of [mid - d, mid + d]) if (y > a && y < c[1] && sparse(y)) { at = y; break; }
+          if (at < 0) continue;
+          let lo = at, hi = at;
+          while (lo - 1 > a && sparse(lo - 1)) lo--;
+          while (hi + 1 < c[1] && sparse(hi + 1)) hi++;
+          const gone = new Set(), touch = new Set(), half = (lo + hi) / 2;
+          for (let y = lo; y <= hi; y++) for (let x = x0; x <= x1; x++) {
+            const id = cc.lab[y * W + x];
+            if (!id || touch.has(id) || q.kindOf(id) !== 1) continue;
+            touch.add(id);
+            if (cc.comps[id].y0 <= half - 2 && cc.comps[id].y1 >= half + 2) gone.add(id);
+          }
+          // 그런 덩어리 곁에서 이 줄들에 닿은 것(같은 글의 괄호 같은 조각)도 함께 지운다
+          const spans = [...gone].map(id => cc.comps[id]);
+          for (const id of touch) { const m = cc.comps[id], cx = (m.x0 + m.x1) / 2; if (spans.some(g => cx >= g.x0 - rowGuess && cx <= g.x1 + rowGuess)) gone.add(id); }
+          for (const id of gone) { const m = cc.comps[id]; for (let y = m.y0; y <= m.y1; y++) for (let x = m.x0; x <= m.x1; x++) if (cc.lab[y * W + x] === id) note[y * W + x] = 1; }
+          let e = lo - 1, b = hi + 1;
+          while (e + 1 <= hi && letters(e + 1)) e++;
+          while (b - 1 > e && letters(b - 1)) b--;
+          found.push([a, e]); a = b;
+        }
+        found.push([a, c[1]]);
+      }
+      const first = found.find(c => c[1] - c[0] + 1 >= Math.max(1.2 * SP, 0.7 * rowGuess));
+      const staffBottom = q.any.length ? (first ? Math.min(first[0] - 1, q.any[0][1]) : q.any[0][1]) : bottom;
+      const rows = [];
+      let end = staffBottom;
+      for (const c of found) {
+        if (next && next.st.top - c[1] <= 2 * SP) break;                // 다음 단의 오선 바로 위(코드 이름, 묶음표 숫자)
+        if (!rows.length && c[1] - c[0] + 1 < Math.max(1.2 * SP, 0.7 * rowGuess)) continue;   // 가사 줄이 되기에는 낮은 것(조각, 'Fine' 같은 작은 글)
+        if (c[0] - end > (rows.length ? 2.2 : 6) * SP) break;
+        rows.push(c.slice()); end = c[1];
+      }
+      if (next && rows.length) {
+        const head = found.find(c => next.st.top - c[1] <= 2 * SP), nextTop = head ? head[0] : next.st.top;
+        const last = rows[rows.length - 1], prev = rows[rows.length - 2], h = last[1] - last[0] + 1;
+        const nearNext = nextTop - last[1] <= 3.3 * SP && h <= 2.8 * SP;
+        // 윗줄에 바짝 붙은 같은 높이의 줄은 다음 절의 가사다
+        const stacked = prev && last[0] - prev[1] <= SP && Math.abs(h - (prev[1] - prev[0] + 1)) <= 0.25 * h;
+        if (nearNext && !stacked && (prev || last[0] - staffBottom > nextTop - last[1])) rows.pop();
+      }
+      // 호: 가사 줄 안에 든 짧은 것은 글자의 가로획이나 붙임표이므로 제 줄에 넣고, 나머지(붙임줄)는 가사 줄에 걸쳐도 글자로 치지 않는다
+      for (const id of q.arcs) {
+        const c = cc.comps[id], cy = (c.y0 + c.y1) / 2;
+        const k = c.x1 - c.x0 + 1 <= 1.2 * rowGuess ? rows.findIndex(r => cy >= r[0] && cy <= r[1]) : -1;
+        if (k < 0) { for (let y = c.y0; y <= c.y1; y++) for (let x = c.x0; x <= c.x1; x++) if (cc.lab[y * W + x] === id) note[y * W + x] = 1; continue; }
+        const r = rows[k];
+        r[0] = Math.max(Math.min(r[0], c.y0), k ? rows[k - 1][1] + 1 : staffBottom + 1);
+        r[1] = Math.min(Math.max(r[1], c.y1), k + 1 < rows.length ? rows[k + 1][0] - 1 : dnLimit);
+      }
+      return { S, st, top, bottom, staffBottom, rows, xL: x0, xR: x1 };
+    });
+
+    // 위쪽: 오선과 이어지지 않고 떠 있는 덩어리 가운데 음표(덧줄 위의 음)·호가 아닌 것은 글자다(코드 이름, 마디 번호 등)
+    // text: 코드 이름을 끄면 가리는 글자. mark: 그 가운데 언제나 지우는 것(글 상자, 도돌이 묶음표)
+    const text = new Uint8Array(W * H), mark = new Uint8Array(W * H);
+    systems.forEach((s, i) => {
+      const prev = systems[i - 1];
+      const upLimit = clamp(prev ? (prev.rows.length ? prev.rows[prev.rows.length - 1][1] : prev.staffBottom) + 2 : Math.round(s.top - 7 * SP), 0, H - 1);
+      const ids = new Set();
+      for (let y = upLimit; y < s.top; y++) { const o = y * W; for (let x = s.xL; x <= s.xR; x++) if (cc.lab[o + x]) ids.add(cc.lab[o + x]); }
+      const chordBoxes = [];
+      for (const id of ids) {
+        const c = cc.comps[id];
+        if (c.y1 >= s.top - 0.2 * SP || c.y0 < upLimit) continue;                       // 오선에 닿았거나 구역 밖
+        if (isArc(c) || isNote(c, s.S)) continue;
+        for (let y = c.y0; y <= c.y1; y++) { const o = y * W; for (let x = c.x0; x <= c.x1; x++) if (cc.lab[o + x] === id) text[o + x] = 1; }
+        // 오선 가까이의 글자 줄이 코드 이름이다(제목·작곡자는 더 멀다)
+        if (s.top - c.y1 <= 4.6 * SP) chordBoxes.push([c.x0, c.x1, c.y0]);
+      }
+      // 오선 위의 가늘고 긴 가로줄들. 둘이 위아래로 마주 보면 글 상자('절·후렴' 표시의 네모)이므로 그 안을 지운다(줄을 다시 짜면 자리가 맞지 않는다)
+      // 가늘다의 기준은 오선 줄의 굵기에 견준다(작은 그림을 키우면 줄이 모두 굵어진다)
+      const widths = [];
+      for (let x = s.xL + Math.round(4 * SP); x < s.xR; x += Math.round(3 * SP)) {
+        let n = 0;
+        for (let y = s.top; y >= 0 && bin[y * W + x]; y--) n++;
+        for (let y = s.top + 1; y < H && bin[y * W + x]; y++) n++;
+        if (n && n < SP) widths.push(n);
+      }
+      widths.sort((p, q) => p - q);
+      const lines = [], minLen = 2.5 * SP, thick = Math.max(Math.ceil(0.3 * SP), Math.round(1.6 * (widths[widths.length >> 1] || 0)));
+      const fine = (y, a, b) => {
+        let ok = 0, all = 0;
+        for (let x = a; x <= b; x += 3) {
+          let n = 1;
+          for (let q = y - 1; q >= 0 && bin[q * W + x]; q--) n++;
+          for (let q = y + 1; q < H && bin[q * W + x]; q++) n++;
+          all++; if (n <= thick) ok++;
+        }
+        return ok >= 0.7 * all;
+      };
+      for (let y = upLimit; y < s.top - 0.5 * SP; y++) {
+        let a = -1;
+        for (let x = s.xL; x <= s.xR + 1; x++) {
+          const on = x <= s.xR && bin[y * W + x];
+          if (on) { if (a < 0) a = x; continue; }
+          if (a >= 0 && x - a >= minLen && fine(y, a, x - 1)) {
+            // 기울거나 거친 그림에서는 한 줄이 몇 줄에 걸쳐 토막으로 잡히므로, 가까운 높이에서 가로로 겹치면 같은 줄로 본다
+            const b = x - 1, old = lines.find(l => y - l.y1 <= 0.25 * SP && l.a <= b && l.b >= a);
+            if (old) { old.y1 = y; old.a = Math.min(old.a, a); old.b = Math.max(old.b, b); } else lines.push({ y0: y, y1: y, a, b });
+          }
+          a = -1;
+        }
+      }
+      for (let i = 0; i < lines.length; i++) for (let j = lines.length - 1; j > i; j--) {
+        const t = lines[i], u = lines[j];
+        if (u.y0 - t.y1 > 0.25 * SP || t.y0 - u.y1 > 0.25 * SP || u.a > t.b || u.b < t.a) continue;
+        t.a = Math.min(t.a, u.a); t.b = Math.max(t.b, u.b); t.y0 = Math.min(t.y0, u.y0); t.y1 = Math.max(t.y1, u.y1);
+        lines.splice(j, 1); j = lines.length;
+      }
+      for (const t of lines) for (const u of lines) {
+        const gap = u.y0 - t.y1, both = Math.min(t.b, u.b) - Math.max(t.a, u.a) + 1;
+        if (gap < 1.2 * SP || gap > 4 * SP || both < 0.8 * Math.min(t.b - t.a + 1, u.b - u.a + 1)) continue;
+        const xa = Math.max(s.xL, Math.round(Math.min(t.a, u.a) - 0.5 * SP)), xb = Math.min(s.xR, Math.round(Math.max(t.b, u.b) + 0.5 * SP));
+        for (let y = t.y0 - 1; y <= u.y1 + 1; y++) for (let x = xa; x <= xb; x++) if (bin[y * W + x]) text[y * W + x] = mark[y * W + x] = 1;
+        t.box = u.box = true;
+      }
+      // 네모의 변이 아닌 긴 가로줄은 도돌이 묶음표(1. 2.)의 줄일 수 있다
+      s.volta = lines.filter(l => !l.box && l.b - l.a + 1 >= 3 * SP);
+      s.upLimit = upLimit; s.chordBoxes = chordBoxes; s.hasChords = chordBoxes.length > 0;
+    });
+
+    // 첫 가사 줄에서 글자가 있는 열과 쉼표 자리: 가사를 받지 않았을 때 줄을 가사가 끊기는 곳에서 나누는 데 쓴다
+    for (const s of systems) {
+      s.lyrCol = null;
+      if (s.rows.length) {
+        s.lyrCol = new Uint8Array(s.xR - s.xL + 1);
+        for (let y = s.rows[0][0]; y <= s.rows[0][1]; y++) { const o = y * W; for (let x = s.xL; x <= s.xR; x++) if (bin[o + x] && !note[o + x]) s.lyrCol[x - s.xL] = 1; }
+      }
+      s.rests = (s.S.rests || []).map(r => [r.c.x0, r.c.x1]);
+    }
+
+    // 가사 글자 자리: 가사 줄마다 가까이 붙은 잉크를 한 덩이로 묶고, 덩이 너비로 글자 수를 센다.
+    // 낮고 짧은 덩이(붙임표, 늘임표)는 글자가 아니다
+    const heights = [];
+    for (const s of systems) for (const r of s.rows) heights.push(r[1] - r[0] + 1);
+    heights.sort((a, b) => a - b);
+    const rowH = heights.length ? heights[heights.length >> 1] : 2.6 * SP;
+    const join = Math.max(2, Math.round(0.2 * rowH)), widths = [];
+    for (const s of systems) {
+      s.blobs = s.rows.map(r => {
+        const cols = [];                          // 열마다 잉크의 위아래 끝
+        for (let x = s.xL; x <= s.xR; x++) {
+          let y0 = -1, y1 = -1;
+          for (let y = r[0]; y <= r[1]; y++) if (bin[y * W + x] && !note[y * W + x]) { if (y0 < 0) y0 = y; y1 = y; }
+          cols.push(y0 < 0 ? null : [y0, y1]);
+        }
+        const grow = (a, b) => { const g = { a, b, y0: Infinity, y1: -1 }; for (let x = a; x <= b; x++) { const c = cols[x - s.xL]; if (c) { g.y0 = Math.min(g.y0, c[0]); g.y1 = Math.max(g.y1, c[1]); } } return g; };
+        const joined = [];
+        let cur = null;
+        for (let x = s.xL; x <= s.xR; x++) {
+          if (!cols[x - s.xL]) continue;
+          if (cur && x - cur.b <= join) cur.b = x; else { cur = { a: x, b: x }; joined.push(cur); }
+        }
+        // 글자에 바짝 붙은 붙임표는 떼어 낸다: 덩이 안에서 낮은 잉크만 끊김 없이 길게 이어지는 부분(글자 사이에 낀 것도)
+        const out = [], low = 0.3 * rowH;
+        for (const j of joined) {
+          const dashes = [];
+          // 붙임표: 두께와 높이가 고른 낮은 가로획이 끊김 없이 이어지고, 줄 가운데 높이에 있다(ㄴ의 바닥 획이나 ㄱ의 윗획은 높이가 고르지 않거나 줄의 아래위에 있다)
+          const flat = Math.max(2, 0.07 * rowH), slim = 0.22 * rowH, tall = r[1] - r[0] + 1;
+          for (let x = j.a; x <= j.b; x++) {
+            const c = cols[x - s.xL];
+            if (!c || c[1] - c[0] + 1 > slim) continue;
+            let t0 = c[0], t1 = c[0], b0 = c[1], b1 = c[1], end = x;
+            for (let q = x + 1; q <= j.b; q++) {
+              const d = cols[q - s.xL];
+              if (!d || d[1] - d[0] + 1 > slim || Math.max(t1, d[0]) - Math.min(t0, d[0]) > flat || Math.max(b1, d[1]) - Math.min(b0, d[1]) > flat) break;
+              t0 = Math.min(t0, d[0]); t1 = Math.max(t1, d[0]); b0 = Math.min(b0, d[1]); b1 = Math.max(b1, d[1]); end = q;
+            }
+            const mid = (t0 + b1) / 2 - r[0];
+            if (end - x + 1 >= low && mid >= 0.36 * tall && mid <= 0.6 * tall) dashes.push([x, end]);
+            x = end;
+          }
+          const whole = dashes.length === 1 && dashes[0][0] === j.a && dashes[0][1] === j.b;
+          let a = j.a;
+          for (const d of whole ? [] : dashes) {
+            let e = d[0] - 1;
+            while (e >= a && !cols[e - s.xL]) e--;
+            if (e - a + 1 >= 0.4 * rowH) out.push(grow(a, e)); else if (e >= a) { d[0] = a; }
+            out.push(grow(d[0], d[1]));
+            a = d[1] + 1;
+            while (a <= j.b && !cols[a - s.xL]) a++;
+          }
+          if (a <= j.b) {
+            const p = out[out.length - 1];
+            if (!whole && dashes.length && j.b - a + 1 < 0.4 * rowH && p) { p.b = j.b; const g = grow(p.a, p.b); p.y0 = g.y0; p.y1 = g.y1; } else out.push(grow(a, j.b));
+          }
+        }
+        for (const b of out) {
+          const w = b.b - b.a + 1, h = b.y1 - b.y0 + 1;
+          b.dash = h <= 0.3 * rowH && w <= 2 * rowH;
+          if (!b.dash) widths.push(w);
+        }
+        return out;
+      });
+    }
+    const em = glyphPitch(widths, rowH);
+    for (const s of systems) s.blobs = s.blobs.map(row => {
+      // 획 사이가 벌어져 둘로 갈린 한 글자(둘을 합쳐도 한 글자 폭인 가까운 덩이)는 다시 합친다
+      const out = [];
+      for (const b of row) {
+        const p = out[out.length - 1];
+        if (p && !p.dash && !b.dash && b.a - p.b - 1 <= 0.3 * em && b.b - p.a + 1 <= 1.1 * em) { p.b = b.b; p.y0 = Math.min(p.y0, b.y0); p.y1 = Math.max(p.y1, b.y1); } else out.push(b);
+      }
+      for (const b of out) b.n = b.dash ? 0 : Math.max(1, Math.round((b.b - b.a + 1 + 0.1 * em) / em));
+      // 이 줄에서 덩이 사이가 보통 얼마나 벌어지는지(가운데 값): 글자를 음표마다 띄어 적은 악보는 넓다
+      const gaps = out.slice(1).map((b, i) => b.a - out[i].b - 1).sort((a, b) => a - b);
+      out.gap = gaps.length ? gaps[gaps.length >> 1] : 0;
+      return out;
+    });
+
+    // 음자리표·조표가 차지하는 자리(pre)와 그 뒤 음악이 시작하는 자리(start, 박자표가 있으면 그 뒤)
+    for (const s of systems) {
+      const S = s.S, left = clamp(Math.round(s.st.xL - 0.4 * SP), 0, W - 1);
+      const start = clamp(Math.round(S.xStart || s.st.xL), left + 1, W - 1);
+      let end = Math.max(S.clefRight || s.st.xL, S.keyEnd || 0);
+      for (const a of S.keyAccs || []) if (a.x1 > end) end = a.x1;
+      const key = Math.round(end);
+      end = Math.round(end + 0.3 * SP);
+      const digits = (S.digits || []).map(d => d.c.x0);
+      if (digits.length) end = Math.min(end, Math.min(...digits) - 2);
+      // 음악은 조표가 끝난 뒤에 시작한다(엔진이 시작 자리를 조표 안쪽으로 잡는 악보가 있다)
+      s.pre = [left, Math.max(left + 1, end)]; s.start = Math.max(start, Math.min(W - 1, key + 1));
+    }
+
+    // 마디 칸: 마디줄 사이. 도돌이 시작 줄은 뒤 마디에 붙인다.
+    //  endOwn: 마디 끝의 제 마디줄 오른쪽 끝(없으면 -1), startOwn: 마디 처음에 제 마디줄(도돌이 시작)이 있으면 그 왼쪽 끝,
+    //  repEnd: 마디가 도돌이 끝 줄로 끝나는지, repStart: 마디가 도돌이 시작 줄로 시작하는지
+    const bars = [], thin = [];
+    systems.forEach((s, si) => {
+      const st = s.st;
+      const bl = s.S.barlines.slice().sort((a, b) => a.x - b.x);
+      for (const b of bl) if (!b.thick) thin.push(b.xb - b.xa + 1);
+      const cuts = bl.map(b => (b.repStart && !b.repEnd
+        ? { x: Math.round(b.xa - 3), endOwn: -1, nextOwn: Math.round(b.xa), rep: false, from: true }
+        : { x: Math.round(b.xb + 3), endOwn: Math.round(b.xb), nextOwn: -1, rep: !!b.repEnd, from: !!b.repStart }));
+      cuts.push({ x: Math.round(st.xR + 0.4 * SP), endOwn: -1, nextOwn: -1 });
+      let left = clamp(Math.round(st.xL - 0.4 * SP), 0, W - 1), startOwn = -1, repStart = false;
+      for (const c of cuts) {
+        const right = clamp(c.x, 0, W - 1);
+        if (right - left >= 1.6 * SP) {
+          const has = s.rows.map(r => { let ink = 0; for (let y = r[0]; y <= r[1]; y++) { const o = y * W; for (let x = left; x <= right; x++) ink += bin[o + x]; } return ink >= 0.2 * SP * SP; });
+          // 글자가 있는 가사 줄 수(붙임표만 있는 줄은 세지 않는다)
+          const syl = s.blobs.map(row => row.some(b => !b.dash && (b.a + b.b) / 2 >= left && (b.a + b.b) / 2 <= right));
+          bars.push({ sys: si, x0: left, x1: right, rows: has, syl, lyric: has.some(Boolean), endOwn: Math.min(c.endOwn, right), startOwn, repEnd: !!c.rep, repStart });
+          left = right + 1; startOwn = c.nextOwn; repStart = !!c.from;
+        } else if (c.from) repStart = true;
+      }
+    });
+    // 도돌이: 끝 줄(:|)마다 돌아갈 마디 s(가장 가까운 시작 줄 |:, 없으면 앞 도돌이의 다음 마디나 곡의 처음)와
+    // 1번 묶음표가 시작하는 마디 f(없으면 null)를 적는다. 묶음표(줄, 갈고리, 숫자)는 차례를 읽는 데만 쓰고 그림에서는 지운다(mark)
+    const reps = [], spent = new Set();
+    const wipe = (s, l) => {
+      const put = (x, y) => { if (x >= 0 && x < W && y >= 0 && y < H && bin[y * W + x]) mark[y * W + x] = text[y * W + x] = 1; };
+      // 줄은 흐린 가장자리까지(잉크로 치지 않은 옅은 화소도) 지운다
+      for (let y = Math.max(0, l.y0 - 3); y <= l.y1 + 3; y++) for (let x = Math.max(0, l.a - 3); x <= Math.min(W - 1, l.b + 3); x++) mark[y * W + x] = text[y * W + x] = 1;
+      // 양 끝에서 오선 쪽으로 내려오는 갈고리
+      for (const end of [l.a, l.b]) for (let x = end - 3; x <= end + 3; x++) for (let y = l.y1 + 1; y < s.top - 1 && bin[y * W + x]; y++) put(x, y);
+      // 줄과 한 덩어리인 것(갈고리, 갈고리에 닿은 숫자)은 왼쪽 끝 가까이와 오른쪽 끝에서만 지운다(더 오른쪽은 코드 이름일 수 있다)
+      const free = c => c.y1 < s.top - 0.2 * SP, own = new Set();
+      for (let y = l.y0; y <= l.y1; y++) for (let x = l.a; x <= l.b; x++) { const id = cc.lab[y * W + x]; if (id && free(cc.comps[id])) own.add(id); }
+      for (const id of own) {
+        const c = cc.comps[id];
+        for (let y = c.y0; y <= c.y1; y++) for (let x = c.x0; x <= c.x1; x++) if (cc.lab[y * W + x] === id && (x <= l.a + 1.6 * SP || x >= l.b - 0.4 * SP)) put(x, y);
+      }
+      // 줄 왼쪽 끝 밑의 숫자와 점
+      const near = new Set();
+      for (let y = l.y0; y <= Math.min(s.top - 1, l.y1 + 2.6 * SP); y++) for (let x = Math.max(0, l.a - SP); x <= l.a + 2.4 * SP; x++) { const id = cc.lab[y * W + Math.round(x)]; if (id && !own.has(id)) near.add(id); }
+      const small = [...near].map(id => cc.comps[id]).filter(c => free(c) && c.x0 >= l.a - SP && c.x1 - c.x0 + 1 <= 1.8 * SP && c.y1 - c.y0 + 1 <= 2 * SP);
+      const digit = small.filter(c => c.y1 - c.y0 + 1 >= 0.7 * SP && c.x0 <= l.a + 1.5 * SP).sort((p, q) => p.x0 - q.x0)[0];
+      // 숫자의 나머지 조각과 점: 숫자 바로 곁까지만(그 오른쪽은 코드 이름이다)
+      const rest = digit ? small.filter(c => c !== digit && c.x0 >= digit.x0 - 2 && c.x1 <= digit.x1 + 0.9 * SP) : [];
+      for (const c of [digit].concat(rest)) if (c) for (let y = c.y0 - 1; y <= c.y1 + 1; y++) for (let x = c.x0 - 1; x <= c.x1 + 1; x++) if (x >= 0 && x < W) mark[y * W + x] = text[y * W + x] = 1;
+    };
+    let back = 0;
+    bars.forEach((bar, e) => {
+      if (bar.repStart) back = e;
+      if (!bar.repEnd) return;
+      const s = systems[bar.sys], X = bar.endOwn >= 0 ? bar.endOwn : bar.x1, next = systems[bar.sys + 1];
+      const one = s.volta.filter(l => !spent.has(l) && l.a < X - 1.5 * SP && l.b <= X + SP).sort((p, q) => q.a - p.a)[0];
+      let two = s.volta.find(l => l !== one && l.a >= X - SP && l.a <= X + 2.5 * SP);
+      if (!two && next && bars[e + 1] && bars[e + 1].sys === bar.sys + 1 && bar === bars.filter(q => q.sys === bar.sys).pop()) two = next.volta.find(l => l.a <= next.start + 2.5 * SP);
+      let f = null;
+      if (one) { const k = bars.findIndex((q, i) => i >= back && i <= e && q.sys === bar.sys && q.x0 <= one.a + SP && q.x1 >= one.a + SP); if (k >= 0) f = k; }
+      if (one) { wipe(s, one); spent.add(one); }
+      if (two) { wipe(s.volta.includes(two) ? s : next, two); spent.add(two); }
+      reps.push({ s: back, e, f });
+      back = e + 1;
+    });
+    // 도돌이 끝 줄을 읽지 못한 곳의 묶음표도 지운다: 왼쪽 끝에서 아래로 갈고리가 내려오는 긴 가로줄
+    for (const s of systems) for (const l of s.volta) {
+      if (spent.has(l)) continue;
+      let deep = 0;
+      for (let y = l.y1 + 1; y < s.top && deep < SP; y++) { let on = false; for (let x = l.a - 3; x <= l.a + 3 && !on; x++) on = x >= 0 && !!bin[y * W + x]; if (!on) break; deep++; }
+      if (deep >= 0.5 * SP) { wipe(s, l); spent.add(l); }
+    }
+
+    // 음표 자리(단마다, 왼쪽부터): 줄을 음표 사이에서 바꾸는 데 쓴다. tied: 붙임줄로 앞 음에서 이어 받는 음.
+    // held는 그 이어 받는 음들의 자리로, 새로 쓰는 가사에서 그 밑에 붙임표를 넣는다
+    for (const s of systems) { s.notes = []; s.held = []; }
+    for (const part of (score && score.parts) || []) for (const bar of part.bars) for (const e of bar._events || []) {
+      if (e.type !== 'note' || !e.heads || !e.heads.length) continue;
+      const h = e.heads[0];
+      let best = null, d = Infinity;
+      for (const s of systems) { const v = Math.abs(h.y - (s.top + s.bottom) / 2); if (v < d) { d = v; best = s; } }
+      if (!best || d > 6 * SP) continue;
+      best.notes.push({ x: Math.round(h.x), tied: !!e.tiedIn });
+      if (e.tiedIn) best.held.push(Math.round(h.x));
+    }
+    for (const s of systems) s.notes.sort((a, b) => a.x - b.x);
+    thin.sort((a, b) => a - b);
+    const barW = Math.max(2, thin.length ? thin[thin.length >> 1] : Math.round(0.18 * SP));
+    return { W, H, SP, g0, bin, sym: A.P.sym, text, mark, reps, black, white, systems, bars, em, rowH, barW };
+  }
+
+  /* ---------- 2. 넣을 마디를 이어진 토막으로 ---------- */
+
+  // 마디마다 가사 줄 수(붙임표만 있는 마디는 앞 마디를 따른다)를 세어, 같은 단에서 줄 수가 같은 마디들을 한 묶음으로
+  function runsOf(model, keep, breaks, split, from, to) {
+    const { bars } = model;
+    const count = i => bars[i].rows.reduce((n, on, q) => (on ? q + 1 : n), 0);
+    const subs = [];
+    let cur = null, prevN = 1;
+    for (let i = from; i <= to; i++) {
+      const b = bars[i];
+      if (!keep[i]) { cur = null; continue; }
+      let n = split ? Math.max(1, count(i)) : 1;
+      if (split && cur && cur.sys === b.sys && n < prevN && !b.syl[0]) n = prevN;
+      if (!cur || cur.sys !== b.sys || cur.n !== n) { cur = { sys: b.sys, bars: [], n }; subs.push(cur); }
+      cur.bars.push(i); prevN = n;
+      if (breaks.has(i)) cur = null;
+    }
+    return subs;
+  }
+
+  // 가사 차례: 넣을 마디를 처음부터 끝까지 한 번 지나가면서(가사가 여러 줄인 곳은 첫 줄), 다시 넣을 구간을 제자리에 끼운다.
+  //  repeats: [{ id, from, to, verse, at }] 다시 넣을 구간(마디 번호 from~to). at번 마디까지 지난 다음에 끼우고, at이 없으면 곡의 맨 뒤에 둔다.
+  //           가사가 여러 줄인 곳에서는 verse번째 줄을 쓰고, verse를 주지 않으면 그 마디가 앞에서 나온 횟수만큼 아랫줄을 쓴다(줄이 모자라면 마지막 줄)
+  //  토막: 같은 단에서 이어진 마디들을 한 줄의 가사로 읽는 구간 { sys, bars, x0, x1, verse, n, rep, lane }
+  //        rep: 다시 넣은 구간의 id(처음 한 번은 0), lane: 원본 위에서 막대와 띠를 놓을 칸(0은 오선과 첫 가사 줄, 1부터는 그 아래)
+  //  link[k]: k번째 토막과 다음 토막이 악보에서 바로 이어지는지
+  function stretchesOf(model, keep, breaks, split, repeats) {
+    const { bars } = model, out = [], used = new Uint8Array(bars.length), last = bars.length - 1;
+    const pass = (from, to, id, verse) => {
+      const subs = runsOf(model, keep, breaks, split, from, to);
+      for (const u of subs) {
+        const v = !split ? -1 : u.n < 2 ? 0 : Math.min(u.n - 1, verse != null ? verse : used[u.bars[0]]);
+        out.push({ sys: u.sys, bars: u.bars, x0: bars[u.bars[0]].x0, x1: bars[u.bars[u.bars.length - 1]].x1, verse: v, n: u.n, rep: id, lane: 0 });
+      }
+      for (const u of subs) for (const i of u.bars) used[i]++;
+    };
+    const where = r => (r.at == null ? last : Math.max(0, Math.min(last, r.at)));
+    const order = (repeats || []).map((r, i) => [r, i]).sort((p, q) => where(p[0]) - where(q[0]) || p[1] - q[1]).map(p => p[0]);
+    let pos = 0;
+    for (const r of order) {
+      const at = where(r), a = Math.max(0, Math.min(r.from, r.to)), b = Math.min(last, Math.max(r.from, r.to));
+      if (at >= pos) { pass(pos, at, 0, 0); pos = at + 1; }
+      if (a <= b) pass(a, b, r.id, r.verse);
+    }
+    if (pos <= last) pass(pos, last, 0, 0);
+    // 다시 넣은 토막의 칸: 같은 단에서 가로로 겹치는 앞선 토막과 다른 칸 가운데 가장 위
+    out.forEach((t, k) => {
+      if (!t.rep) return;
+      const taken = new Set();
+      for (let q = 0; q < k; q++) { const u = out[q]; if (u.rep && u.sys === t.sys && u.x0 <= t.x1 && u.x1 >= t.x0) taken.add(u.lane); }
+      t.lane = 1;
+      while (taken.has(t.lane)) t.lane++;
+    });
+    const link = out.map((a, k) => {
+      const b = out[k + 1];
+      if (!b) return false;
+      const last = a.bars[a.bars.length - 1];
+      return b.bars[0] === last + 1 && !breaks.has(last) && (a.verse === b.verse || a.n === 1 || b.n === 1);
+    });
+    return { list: out, link };
+  }
+  // 처음에 넣어 둘 구간.
+  //  도돌이표 사이(가사가 한 줄이어도)는 끝 줄 바로 뒤에 한 번 더 지나간다. 1번 묶음표의 마디는 두 번째에 지나가지 않고, 그 뒤는 2번 묶음표로 이어진다.
+  //  도돌이표 없이 가사만 두 줄 이상인 구간은 둘째 줄부터 한 번씩(2절, 3절…) 곡의 맨 뒤에 둔다
+  function autoRepeats(model, keep) {
+    const { bars, reps } = model, out = [], inRep = i => reps.some(r => i >= r.s && i <= r.e);
+    const rowsAt = i => bars[i].rows.reduce((n, on, q) => (on ? q + 1 : n), 0);
+    for (const r of reps) {
+      const to = r.f != null ? r.f - 1 : r.e;
+      // 가사 있는 마디가 절반이 안 되는 도돌이는 연주 구간이므로 펼치지 않는다
+      let n = 0, sung = 0;
+      for (let i = r.s; i <= to; i++) if (keep[i]) { n = Math.max(n, 1, rowsAt(i)); sung++; }
+      if (2 * sung < to - r.s + 1) continue;
+      for (let k = 1; k < Math.max(2, n); k++) out.push({ id: 'r' + k + ':' + r.s + ':' + r.e, from: r.s, to, at: r.e, auto: true });
+    }
+    const subs = runsOf(model, keep, new Set(), true, 0, bars.length - 1), tail = [];
+    for (let i = 0; i < subs.length;) {
+      const n = subs[i].n;
+      let j = i + 1;
+      while (n > 1 && j < subs.length && subs[j].n === n) j++;
+      const first = subs[i].bars[0], end = subs[j - 1].bars[subs[j - 1].bars.length - 1];
+      if (!inRep(first) && !inRep(end)) for (let v = 1; v < n; v++) tail.push({ id: 'v' + v + ':' + first, from: first, to: end, verse: v, auto: true });
+      i = j;
+    }
+    return out.concat(tail.sort((a, b) => a.verse - b.verse));
+  }
+
+  /* ---------- 3. 받은 가사를 악보에 맞추기 ---------- */
+
+  const isWide = ch => /[ᄀ-ᇿ⺀-鿿가-힣豈-﫿＀-￯]/.test(ch);
+  const isWord = ch => /[0-9A-Za-zÀ-ɏ'’]/.test(ch);
+  const charEm = ch => (isWide(ch) ? 1 : 'iljtfrI1\'’'.includes(ch) ? 0.32 : 'mwMW'.includes(ch) ? 0.86 : /[A-Z]/.test(ch) ? 0.66 : 0.55);
+
+  // 가사 글을 줄과 글자 낱개로. 한글은 한 자씩, 로마자는 낱말씩 한 낱개다. 붙임표는 제 낱개, 다른 문장 부호는 앞 낱개에 붙는다.
+  //  u: 원본 가사와 견줄 때의 길이(한글 한 자 = 1), w: 그릴 때의 폭(글자 크기의 배수), sp: 앞에 띄어쓰기가 있는지
+  // 줄 바꿈은 화면의 줄을, 빈 줄은 장을 나눈다. page: 그 줄 앞에 빈 줄이 있었는지(새 장의 첫 줄)
+  function parseLyrics(text, measure) {
+    const out = [];
+    let blank = false;
+    String(text || '').split(/\r?\n/).forEach((raw, row) => {
+      const toks = [];
+      let sp = false, cur = null;
+      for (const ch of raw) {
+        if (/\s/.test(ch)) { sp = toks.length > 0; cur = null; continue; }
+        if (isWide(ch)) { cur = null; toks.push({ s: ch, u: 1, sp }); }
+        else if (isWord(ch)) { if (cur && !sp) { cur.s += ch; cur.u += charEm(ch); } else { cur = { s: ch, u: charEm(ch), sp }; toks.push(cur); } }
+        else if (/[-–—~]/.test(ch)) { cur = null; toks.push({ s: ch, u: 0, sp, dash: true }); }
+        else {
+          const last = toks[toks.length - 1];
+          cur = null;
+          if (last && !sp && !last.dash) last.s += ch; else toks.push({ s: ch, u: 0, sp });
+        }
+        sp = false;
+      }
+      for (const t of toks) t.w = measure ? measure(t.s) : [...t.s].reduce((m, ch) => m + (isWide(ch) || isWord(ch) ? charEm(ch) : 0.4), 0);
+      const units = toks.reduce((m, t) => m + t.u, 0);
+      if (units > 0) { out.push({ row, tokens: toks, units, n: Math.max(1, Math.round(units)), page: blank && out.length > 0 }); blank = false; }
+      else if (!raw.trim()) blank = true;
+    });
+    return out;
+  }
+
+  // 넣을 토막들의 가사 글자 자리를 읽는 차례로 늘어놓는다.
+  //  slots[c]: c번째 글자 자리(k 토막 번호, x 가운데, w 폭, blob 원본 덩이, q 덩이 안에서 몇째 글자, row 그 가사 줄의 덩이들)
+  //  range[k]: k번째 토막의 글자 자리 범위, pen[c]: c번째 자리 앞에서 줄을 바꿀 때의 값(낮을수록 줄 바꾸기 좋은 자리)
+  function sequence(model, sx) {
+    const { systems, bars, SP } = model, { list, link } = sx;
+    const slots = [], range = [];
+    list.forEach((t, k) => {
+      const s = systems[t.sys], a = slots.length;
+      if (s.blobs.length) {
+        const ri = Math.min(Math.max(t.verse, 0), s.blobs.length - 1), row = s.blobs[ri];
+        for (const b of row) {
+          const c = (b.a + b.b) / 2;
+          if (b.dash || c < t.x0 || c > t.x1) continue;
+          const w = (b.b - b.a + 1) / b.n;
+          for (let q = 0; q < b.n; q++) slots.push({ k, sys: t.sys, ri, x: b.a + (q + 0.5) * w, w, blob: b, q, row, rep: t.rep, lane: t.lane });
+        }
+      }
+      range.push([a, slots.length]);
+    });
+    const N = slots.length;
+    const hasRest = (s, a, b) => s.rests.some(q => q[1] >= a && q[0] <= b);
+    const barIn = (t, a, b) => t.bars.slice(0, -1).some(i => bars[i].x1 >= a && bars[i].x1 <= b);
+    const pen = new Float32Array(N + 1);
+    // 구절 사이로 볼 만큼 넓은 틈: 그 줄의 보통 틈의 세 배는 되어야 한다
+    const far = row => Math.max(2.6 * SP, 3 * row.gap);
+    for (let c = 1; c < N; c++) {
+      const L = slots[c - 1], R = slots[c];
+      if (L.k !== R.k) {
+        let joined = true;
+        for (let k = L.k; k < R.k; k++) joined = joined && link[k];
+        // 이어지는 토막 사이(단이 바뀌는 곳, 절 수가 바뀌는 곳): 앞 토막의 끝이나 뒤 토막의 처음에 가사가 넓게 비면 구절이 끝난 자리다
+        const tl = list[L.k], tr = list[R.k];
+        const after = Math.max(...[L.blob].concat(L.row.filter(d => d.a > L.blob.b && d.a <= tl.x1)).map((d, i, all) => (i + 1 < all.length ? all[i + 1].a : tl.x1) - d.b - 1));
+        // 뒤 토막이 붙임표로 시작하고 그 바로 뒤에 글자가 오면 낱말이 단을 넘어 이어지는 자리다
+        const from = Math.max(tr.x0, tr.x0 <= systems[tr.sys].pre[0] ? systems[tr.sys].start : tr.x0);
+        const dash = R.row.filter(d => d.dash && d.a >= from && d.b < R.blob.a).pop(), lead = dash && R.blob.a - dash.b - 1 <= 1.2 * model.em;
+        const before = lead ? 0 : R.blob.a - from;
+        pen[c] = !joined || after >= far(L.row) || before >= far(R.row) ? 0 : lead ? 0.9 : 0.3;
+        continue;
+      }
+      if (L.blob === R.blob) { pen[c] = 1.6; continue; }
+      // 두 글자 사이에서 가장 넓게 빈 칸(붙임표가 놓인 틈은 구절 사이가 아니다)
+      const t = list[L.k], s = systems[t.sys];
+      let a = L.blob.b + 1, b = a - 1, from = a;
+      for (const d of L.row) {
+        if (d.a <= L.blob.b || d.a > R.blob.a) continue;
+        if (d.a - from > b - a + 1) { a = from; b = d.a - 1; }
+        from = d.b + 1;
+      }
+      const w = b - a + 1, held = L.row.some(d => d.dash && d.a > L.blob.b && d.b < R.blob.a);
+      pen[c] = w >= far(L.row) || (w >= 1.5 * SP && hasRest(s, a, b)) ? 0 : barIn(t, L.blob.b + 1 - 0.5 * SP, R.blob.a - 1 + 0.5 * SP) ? 0.3 : w >= Math.max(1.2 * SP, 1.5 * L.row.gap) ? 0.6 : 1.2;
+      // 붙임표로 이어진 틈은 낱말 중간(늘어지는 음)일 때가 많다
+      if (held && pen[c] > 0) pen[c] = Math.max(pen[c], 0.9);
+    }
+    return { slots, range, pen };
+  }
+
+  // 받은 가사의 줄마다 악보의 어느 구간인지 정한다.
+  // 글자 자리를 받은 줄의 글자 수만큼씩 끊되 가사가 넓게 빈 곳·마디줄·단이 바뀌는 곳을 먼저 고른다.
+  // 그래서 글자 수가 한두 자 어긋나도 줄 끝은 구절이 끝나는 자리에 놓인다
+  function fit(model, sx, seq, lyr) {
+    const { systems, bars, SP, sym, text, W } = model, { list, link } = sx, { slots, range, pen } = seq;
+    const N = slots.length, m = lyr.length;
+    if (!N || !m) return null;
+    const INF = 1e9, f = [], from = [];
+    for (let k = 0; k <= m; k++) { f.push(new Float64Array(N + 1).fill(INF)); from.push(new Int32Array(N + 1).fill(-1)); }
+    f[0][0] = 0;
+    for (let k = 1; k <= m; k++) {
+      const n = lyr[k - 1].n, slack = Math.max(3, Math.ceil(0.5 * n));
+      for (let c = k; c <= N; c++) {
+        for (let p = Math.max(k - 1, c - n - slack); p <= c - 1 && p <= c - (n - slack); p++) {
+          if (f[k - 1][p] >= INF) continue;
+          const v = f[k - 1][p] + Math.abs(c - p - n) + pen[c];
+          if (v < f[k][c]) { f[k][c] = v; from[k][c] = p; }
+        }
+      }
+    }
+    // 가사를 끝까지 받았으면 악보 끝까지 맞추고, 앞부분만 받았으면 받은 데까지만 맞춘다
+    const typed = lyr.reduce((s, l) => s + l.n, 0);
+    let used = m, end = -1;
+    if (typed >= 0.85 * N) for (let k = m; k >= 1 && end < 0; k--) if (f[k][N] < INF) { used = k; end = N; }
+    for (let k = m; k >= 1 && end < 0; k--) {
+      let best = INF;
+      for (let c = k; c <= N; c++) if (f[k][c] < best) { best = f[k][c]; end = c; }
+      if (end >= 0) used = k;
+    }
+    if (end < 0) return null;
+    const ends = new Int32Array(used + 1);
+    for (let k = used, c = end; k >= 1; k--) { ends[k] = c; c = from[k][c]; }
+
+    // 글자 자리마다 줄 번호, 받은 글자마다 놓일 자리
+    const lineOf = new Int32Array(N).fill(-1);
+    for (let k = 1; k <= used; k++) for (let c = ends[k - 1]; c < ends[k]; c++) lineOf[c] = k - 1;
+    const info = [];
+    for (let k = 0; k < used; k++) {
+      const p = ends[k], n = ends[k + 1] - p, L = lyr[k];
+      info.push({ row: L.row, typed: L.n, found: n, from: p, to: p + n, page: L.page });
+      let cum = 0;
+      for (const tk of L.tokens) {
+        // 글자 자리 가운데들을 잇는 선 위에서 제 차례에 해당하는 곳
+        const u = (cum + tk.u / 2) / L.units * n - 0.5;
+        cum += tk.u;
+        const i = Math.max(0, Math.min(n - 1, Math.floor(u))), fr = u - i, A = slots[p + i], B = i + 1 < n ? slots[p + i + 1] : null;
+        if (fr <= 0 || !B) { tk.k = A.k; tk.x = A.x + fr * A.w; }
+        else if (B.k === A.k) { tk.k = A.k; tk.x = A.x + fr * (B.x - A.x); }
+        else if (fr < 0.5) { tk.k = A.k; tk.x = A.x + fr * A.w; }
+        else { tk.k = B.k; tk.x = B.x - (1 - fr) * B.w; }
+      }
+    }
+
+    // 글자 자리마다 제 음표를 짝짓는다: 토막 안에서 글자와 (이어 받는 음이 아닌) 음표를 왼쪽부터 차례를 지키며,
+    // 가로 자리가 가장 가깝게 맞도록. 가사가 음표 바로 밑에 놓이지 않은 악보에서도 차례는 맞는다
+    const noteOf = new Array(N).fill(null);
+    list.forEach((t, k) => {
+      const [s0, s1] = range[k], n = s1 - s0;
+      const on = systems[t.sys].notes.filter(q => !q.tied && q.x >= t.x0 && q.x <= t.x1), m = on.length;
+      if (!n || m < n) return;
+      const INF2 = 1e15, cost = [], pick = [];
+      for (let i = 0; i < n; i++) {
+        cost.push(new Float64Array(m).fill(INF2)); pick.push(new Int32Array(m).fill(-1));
+        let best = INF2, arg = -1;
+        for (let j = i; j < m; j++) {
+          if (i && j > 0 && cost[i - 1][j - 1] < best) { best = cost[i - 1][j - 1]; arg = j - 1; }
+          if (i && arg < 0) continue;
+          cost[i][j] = Math.abs(slots[s0 + i].x - on[j].x) + (i ? best : 0); pick[i][j] = arg;
+        }
+      }
+      let j = -1, best = INF2;
+      for (let q = n - 1; q < m; q++) if (cost[n - 1][q] < best) { best = cost[n - 1][q]; j = q; }
+      for (let i = n - 1; i >= 0 && j >= 0; i--) { noteOf[s0 + i] = on[j]; j = pick[i][j]; }
+    });
+
+    // 같은 토막 안에서 줄이 바뀌는 자리는 음표 기준으로 정한다.
+    // 윗줄은 제 마지막 음표(붙임줄로 다음 마디까지 이어지면 그 이어 받는 음까지)에서 끝난다:
+    // 그 음표와 아랫줄 첫 음표 사이에 마디줄이 있으면 마디줄에서, 없으면 그 음표 바로 뒤(쉼표 앞)의 빈칸에서 자른다
+    const symFree = (s, x) => {
+      for (let y = s.upLimit; y <= s.staffBottom; y++) { const o = y * W + x; if (sym[o] && !text[o]) return false; }
+      return true;
+    };
+    const widest = (s, lo, hi) => {
+      let best = null, run = null;
+      for (let x = lo; x <= hi + 1; x++) {
+        if (x <= hi && symFree(s, x)) { if (run) run[1] = x; else run = [x, x]; }
+        else if (run) { if (!best || run[1] - run[0] > best[1] - best[0]) best = run; run = null; }
+      }
+      return best ? (best[0] + best[1]) >> 1 : -1;
+    };
+    const cutX = (c) => {
+      const L = slots[c - 1], R = slots[c], t = list[L.k], s = systems[t.sys];
+      const next = noteOf[c], from = noteOf[c - 1];
+      if (next) {
+        // 아랫줄 첫 음표 바로 앞의 음표(윗줄의 마지막 음표)
+        let last = null;
+        for (const q of s.notes) if (q.x < next.x && q.x >= (from ? from.x : t.x0) && (!last || q.x > last.x)) last = q;
+        if (last) {
+          const line = t.bars.slice(0, -1).map(i => bars[i].x1).find(x => x > last.x && x < next.x);
+          if (line !== undefined) return line;
+          const rest = s.rests.find(q => q[0] > last.x && q[0] < next.x);
+          const lo = Math.round(last.x + 0.6 * SP), hi = Math.round((rest ? rest[0] : next.x - 0.6 * SP) - 1);
+          const x = widest(s, lo, hi);
+          if (x >= 0) return x;
+          // 두 음표가 바짝 붙어 빈칸이 없으면(꼬리와 덧줄이 맞닿은 곳) 잉크가 가장 적은 열에서 자른다
+          let thin = -1, least = Infinity;
+          for (let q = lo; q <= hi; q++) {
+            let ink = 0;
+            for (let y = s.upLimit; y <= s.staffBottom; y++) { const o = y * W + q; if (sym[o] && !text[o]) ink++; }
+            if (ink < least) { least = ink; thin = q; }
+          }
+          if (thin >= 0) return thin;
+        }
+      }
+      // 음표를 짝짓지 못한 곳: 가사 틈에 놓인 마디줄, 없으면 가장 넓은 빈칸
+      const a = L.blob === R.blob ? Math.round((L.x + R.x) / 2) : L.blob.b + 1, b = L.blob === R.blob ? a : R.blob.a - 1;
+      const lines = t.bars.slice(0, -1).map(i => bars[i].x1).filter(x => x >= a - 0.5 * SP && x <= b + 0.5 * SP);
+      if (lines.length) return lines[lines.length - 1];
+      const lo = Math.max(t.x0 + 1, Math.round(a - 0.3 * SP)), hi = Math.min(t.x1 - 1, Math.round(b + 0.3 * SP));
+      const x = widest(s, lo, hi);
+      return x >= 0 ? x : Math.max(lo, Math.min(hi, (a + b) >> 1));
+    };
+    // 토막을 줄이 바뀌는 자리에서 갈라 조각으로. tag: 받은 가사의 줄 번호(받지 않은 구간은 -1)
+    const parts = [];
+    list.forEach((t, k) => {
+      const [s0, s1] = range[k];
+      let x = t.x0;
+      for (let i = s0 + 1; i < s1; i++) {
+        if (lineOf[i] === lineOf[i - 1]) continue;
+        const cx = Math.max(x + 1, Math.min(t.x1 - 1, cutX(i)));
+        parts.push({ k, x0: x, x1: cx, tag: lineOf[i - 1] });
+        x = cx + 1;
+      }
+      parts.push({ k, x0: x, x1: t.x1, tag: s1 > s0 ? lineOf[s1 - 1] : null });
+    });
+    // 가사가 없는 토막은 이어진 앞 줄(없으면 뒷줄)에 붙인다
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i], q = parts[i - 1];
+      if (p.tag === null && q && q.k === p.k - 1 && link[q.k] && q.tag !== null && q.tag >= 0) p.tag = q.tag;
+    }
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const p = parts[i], q = parts[i + 1];
+      if (p.tag === null) p.tag = q && q.k === p.k + 1 && link[p.k] && q.tag !== null && q.tag >= 0 ? q.tag : -1;
+    }
+    return { parts, info, used, extra: m - used, rest: end < N };
+  }
+
+  /* ---------- 4. 줄의 모양 ---------- */
+
+  // 줄의 처음과 끝을 다듬는다: 음자리표·조표는 장의 첫 줄에만, 마디 경계에서 바뀐 줄은 양쪽을 세로줄로 닫는다
+  function dress(model, ln, first) {
+    const { systems, bars, SP } = model;
+    ln.barL = ln.barR = false;
+    // 줄 안에서 단이 바뀌는 자리에서는 뒤 단의 음자리표를 뺀다
+    for (let i = 1; i < ln.segs.length; i++) {
+      const g = ln.segs[i], sy = systems[g.sys], p = ln.segs[i - 1];
+      if (g.x0 > sy.pre[0]) continue;
+      g.x0 = Math.min(sy.start, g.x1);
+      const end = bars.find(q => q.sys === p.sys && q.x1 === p.x1);
+      if (end && end.endOwn >= 0) p.x1 = Math.max(p.x0, end.endOwn);
+    }
+    const a = ln.segs[0], s = systems[a.sys], atStart = a.x0 <= s.pre[0];
+    const own = (lo, hi) => { const b = bars.find(q => q.sys === a.sys && q.startOwn >= lo && q.startOwn <= hi); return b ? b.startOwn : -1; };
+    const bar0 = bars.find(q => q.sys === a.sys && q.x0 === a.x0);
+    if (first) {
+      if (!atStart) {
+        if (bar0 && bar0.startOwn >= 0) a.x0 = bar0.startOwn;
+        ln.segs.unshift({ sys: a.sys, x0: s.pre[0], x1: s.pre[1], verse: a.verse, fixed: true });
+        if (ln.tokens) for (const t of ln.tokens) t.seg++;
+      }
+    } else if (atStart) {
+      const x = own(s.start, s.start + SP);
+      a.x0 = Math.min(x >= 0 ? x : s.start, a.x1);
+      ln.barL = x < 0;
+    } else if (bar0) {
+      if (bar0.startOwn >= 0) a.x0 = bar0.startOwn; else ln.barL = true;
+    }
+    const z = ln.segs[ln.segs.length - 1];
+    const bar1 = bars.find(q => q.sys === z.sys && q.x1 === z.x1);
+    if (bar1) { if (bar1.endOwn >= 0) z.x1 = Math.max(z.x0, bar1.endOwn); else ln.barR = true; }
+  }
+
+  // 줄 하나를 화면에 놓을 모양으로 짠다.
+  //  세로: 오선 부분(up 위, dn 아래) + 그 밑의 가사
+  //  가로: 음표가 없는 자리(오선만 지나는 열)는 늘이거나 줄일 수 있다. 가사 글자마다 제 크기만큼 자리를 주고, 남는 빈칸은 줄인다
+  //  ln.segs: 이어 붙일 원본 구간들, ln.tokens: 새로 쓸 가사 글자(없으면 원본 가사 그림을 쓴다)
+  function shapeLine(model, ln, o) {
+    const { systems, SP, bin, sym, text, mark, W, H, em, barW } = model;
+    const pad = Math.round(0.25 * SP), hide = o.chords ? mark : text, f = Math.max(1, o.lyric || 1);
+    let up = 0, dn = 0;
+    for (const g of ln.segs) {
+      const s = systems[g.sys];
+      // 위: 오선에 이어진 잉크(높은 음표·호)까지. 코드 이름을 넣으면 이 구간 위의 글자까지
+      let ya = s.top;
+      const hu = rowsWithInk(bin, W, s.upLimit, s.top, g.x0, g.x1, text);
+      for (let y = s.top - 1, gap = 0; y >= s.upLimit; y--) { if (hu[y - s.upLimit]) { ya = y; gap = 0; } else if (++gap > 1.5 * SP) break; }
+      if (o.chords) for (const b of s.chordBoxes) if (b[1] >= g.x0 && b[0] <= g.x1) ya = Math.min(ya, b[2]);
+      // 아래: 오선에 이어진 잉크(낮은 음표·호)까지
+      const first = s.rows.length ? s.rows[0][0] : H;
+      let yb = s.bottom;
+      const lim = Math.min(H - 1, first - 1, s.staffBottom + 2), hd = rowsWithInk(bin, W, s.bottom, lim, g.x0, g.x1);
+      for (let y = s.bottom; y <= lim; y++) if (hd[y - s.bottom]) yb = y;
+      g.top = s.top; g.sh = s.bottom - s.top; g.ya = Math.max(0, ya - pad); g.yb = Math.min(H - 1, yb + pad, first - 1);
+      up = Math.max(up, g.top - g.ya); dn = Math.max(dn, g.yb - g.top + 1);
+    }
+    // 바탕 열: 구간들을 이어 붙이고, 닫는 세로줄(-1)을 양 끝에 둔다
+    const bx = [], bs = [], fixed = [], segAt = [];
+    const line = si => { for (let k = 0; k < barW; k++) { bx.push(-1); bs.push(si); fixed.push(1); } };
+    if (ln.barL) line(0);
+    ln.segs.forEach((g, si) => {
+      segAt.push(bx.length);
+      for (let x = g.x0; x <= g.x1; x++) {
+        let on = g.fixed ? 1 : 0;
+        if (!on) for (let y = g.ya; y <= g.yb; y++) { const i = y * W + x; if (sym[i] && !(hide && hide[i])) { on = 1; break; } }
+        bx.push(x); bs.push(si); fixed.push(on);
+      }
+    });
+    if (ln.barR) line(ln.segs.length - 1);
+    const n = bx.length;
+
+    // 가사 덩이: c 바탕 열에서의 가운데, w 폭(배수를 곱하기 전), gap 앞 덩이와의 틈
+    const cl = [];
+    let lead = 0, lyrH = 0;
+    ln.lyr = null;
+    if (ln.tokens && ln.tokens.length) {
+      for (const t of ln.tokens) {
+        const g = ln.segs[t.seg], c = segAt[t.seg] + Math.max(0, Math.min(g.x1 - g.x0, Math.round(t.x) - g.x0));
+        cl.push({ c, w: t.w * em, gap: (t.sp ? 0.3 : t.dash || (cl.length && cl[cl.length - 1].dash) ? 0.12 : 0.05) * em, s: t.s, dash: !!t.dash });
+      }
+      // 붙임줄로 이어 받는 음표 밑에는 붙임표를 넣는다(그 자리에 이미 글자가 있으면 넣지 않는다)
+      ln.segs.forEach((g, si) => {
+        if (g.fixed) return;
+        for (const x of systems[g.sys].held) {
+          if (x < g.x0 || x > g.x1) continue;
+          const c = segAt[si] + x - g.x0;
+          if (!cl.some(q => Math.abs(q.c - c) < 0.55 * em)) cl.push({ c, w: 0.45 * em, gap: 0.12 * em, s: '-', dash: true });
+        }
+      });
+      cl.sort((a, b) => a.c - b.c);
+      for (let i = 1; i < cl.length; i++) cl[i].c = Math.min(n - 1, Math.max(cl[i].c, cl[i - 1].c + 1));
+      lead = Math.round(0.3 * SP); lyrH = Math.ceil(f * em * 1.2);
+    } else {
+      const mi = ln.segs.findIndex(g => !g.fixed), g = ln.segs[mi], s = systems[g.sys];
+      if (s.rows.length) {
+        const k = Math.min(Math.max(g.verse, 0), s.rows.length - 1);
+        const ra = g.verse < 0 ? s.rows[0] : s.rows[k], rb = g.verse < 0 ? s.rows[s.rows.length - 1] : s.rows[k];
+        ln.lyr = [Math.max(0, ra[0] - pad), Math.min(H - 1, rb[1] + pad)];
+        // 가사와 오선 사이는 원본 간격을 지키되 너무 벌어지지 않게 한다
+        lead = Math.max(0, Math.min(s.rows[0][0] - g.yb - 1 - pad, Math.round(0.8 * SP)));
+        lyrH = Math.ceil((ln.lyr[1] - ln.lyr[0] + 1) * f);
+        // 가까이 붙은 글자들(음표 하나에 달린 글자, 붙여 쓴 낱말)을 한 덩이로
+        const gl = Math.round(0.5 * SP);
+        let cur = null;
+        for (let x = g.x0; x <= g.x1; x++) {
+          let on = false;
+          for (let y = ln.lyr[0]; y <= ln.lyr[1]; y++) if (bin[y * W + x]) { on = true; break; }
+          if (!on) continue;
+          if (cur && x - cur.b <= gl) cur.b = x; else { cur = { a: x, b: x }; cl.push(cur); }
+        }
+        cl.forEach((c, i) => {
+          c.w = c.b - c.a + 1; c.c = segAt[mi] + ((c.a + c.b) >> 1) - g.x0;
+          // 덩이 사이 틈은 원본의 틈(띄어쓰기·붙임표 자리)을 따라가되 너무 좁거나 넓지 않게 한다
+          c.gap = i ? Math.max(0.35 * SP, Math.min(0.9 * SP, 0.55 * (c.a - cl[i - 1].b - 1))) : 0;
+        });
+      }
+    }
+    // 바탕 열 i가 왼쪽 열과 똑같이 생겼는지(겹쳐 놓아도 모양이 달라지지 않는 열)
+    const alike = i => {
+      if (bx[i] < 0 || bx[i - 1] < 0 || bs[i] !== bs[i - 1]) return false;
+      const g = ln.segs[bs[i]];
+      if (g.fixed) return false;
+      for (let y = g.ya; y <= g.yb; y++) { const o = y * W + bx[i]; if (sym[o] !== sym[o - 1]) return false; }
+      return true;
+    };
+    // 덩이 가운데에서 다음 덩이 가운데까지를 한 구간으로 보고, 구간마다 필요한 너비를 맞춘다
+    const GAPE = Math.round(0.7 * SP);
+    const cols = [], edges = [0].concat(cl.map(c => c.c), [n]);
+    for (let e = 0; e + 1 < edges.length; e++) {
+      const p = edges[e], q = edges[e + 1], L = e > 0 ? cl[e - 1] : null, R = e < cl.length ? cl[e] : null;
+      if (L) L.U = cols.length;
+      let fix = 0;
+      const runs = [];
+      for (let i = p; i < q; i++) {
+        if (fixed[i]) { fix++; continue; }
+        const last = runs[runs.length - 1];
+        if (last && last.a + last.len === i) last.len++; else runs.push({ a: i, len: 1 });
+      }
+      const need = Math.ceil(f * (((L ? L.w : 0) + (R ? R.w : 0)) / 2 + (L && R ? R.gap : 0)));
+      const extra = Math.max(0, need - (fix + runs.reduce((m, r) => m + Math.min(r.len, GAPE), 0)));
+      runs.forEach((r, k) => { r.out = Math.min(r.len, GAPE) + Math.floor(extra / runs.length) + (k < extra % runs.length ? 1 : 0); });
+      // 빈칸이 없는 구간(기둥을 잇는 가로대 밑처럼 음표가 빽빽한 곳)은 옆 열과 똑같이 생긴 열을 겹쳐 늘인다
+      const twins = [];
+      if (!runs.length && extra) for (let i = p + 1; i < q; i++) if (alike(i)) twins.push(i);
+      let ri = 0, ti = 0;
+      for (let i = p; i < q; i++) {
+        if (fixed[i]) {
+          cols.push(i);
+          if (twins[ti] === i) { const more = Math.floor(extra / twins.length) + (ti < extra % twins.length ? 1 : 0); for (let k = 0; k < more; k++) cols.push(i); ti++; }
+          continue;
+        }
+        const r = runs[ri++];
+        for (let k = 0; k < r.out; k++) cols.push(r.a + Math.min(r.len - 1, Math.floor((k + 0.5) * r.len / r.out)));
+        i = r.a + r.len - 1;
+      }
+    }
+    ln.bx = Int32Array.from(bx); ln.bs = Uint8Array.from(bs); ln.cols = Int32Array.from(cols); ln.clusters = cl;
+    ln.up = up; ln.dn = dn; ln.lead = lead; ln.lyrH = lyrH; ln.f = f;
+    ln.width = cols.length; ln.height = up + dn + (lyrH ? lead + lyrH : 0);
+    return ln;
+  }
+
+  /* ---------- 5. 줄과 장 짜기 ---------- */
+
+  // 가사를 받지 않은 조각을 가로에 맞게 나눈다. 가사가 끊기는 곳을 먼저 고른다:
+  //  가사가 넓게 빈 곳(구절 사이, 쉼표가 있는 곳) > 가사 틈에 놓인 마디줄 > 낱말 중간의 마디줄
+  function autoSplit(model, part, o, room) {
+    const { systems, bars, SP } = model, sy = systems[part.sys], X0 = part.x0, X1 = part.x1;
+    const sg = shapeLine(model, { segs: [{ sys: part.sys, x0: X0, x1: X1, verse: part.verse }] }, o);
+    const total = sg.width;
+    const posOf = x => { let n = 0; for (const c of sg.cols) if (sg.bx[c] <= x) n++; return n; };
+    const free = x => { for (let y = sg.segs[0].ya; y <= sg.segs[0].yb; y++) { const i = y * model.W + x; if (model.sym[i] && !model.text[i]) return false; } return true; };
+    // x 자리에서 가사가 비어 있는 폭(글자 위면 없음, 가사가 없는 단이면 조각 전체)
+    const span = x => {
+      if (!sy.lyrCol) return [X0, X1];
+      const L = sy.lyrCol, i = x - sy.xL;
+      if (L[i]) return null;
+      let a = i, b = i;
+      while (a - 1 >= X0 - sy.xL && !L[a - 1]) a--;
+      while (b + 1 <= X1 - sy.xL && !L[b + 1]) b++;
+      return [a + sy.xL, b + sy.xL];
+    };
+    const hasRest = (a, b) => sy.rests.some(q => q[1] >= a && q[0] <= b);
+    const cands = [];
+    for (const b of bars) {
+      if (b.sys !== part.sys || b.x1 <= X0 + SP || b.x1 >= X1 - SP) continue;
+      const fr = span(b.x1), w = fr ? fr[1] - fr[0] + 1 : 0;
+      const pen = !fr ? 0.6 : w >= 2.6 * SP || (w >= 1.5 * SP && hasRest(fr[0], fr[1])) ? 0 : w >= 1.2 * SP ? 0.18 : 0.38;
+      cands.push({ x: b.x1, pen, q: posOf(b.x1) });
+    }
+    // 마디줄이 없는 구절 사이: 쉼표 앞(없으면 틈 가운데)에서, 음표가 없는 열을 골라 자른다
+    if (sy.lyrCol) {
+      for (let x = X0; x <= X1; x++) {
+        const fr = span(x);
+        if (!fr) continue;
+        const w = fr[1] - fr[0] + 1;
+        if ((w >= 2.6 * SP || (w >= 1.5 * SP && hasRest(fr[0], fr[1]))) && fr[0] > X0 + SP && fr[1] < X1 - SP && !cands.some(c => c.x >= fr[0] && c.x <= fr[1])) {
+          const rest = sy.rests.find(q => q[0] >= fr[0] && q[1] <= fr[1]);
+          let cx = Math.round(rest ? rest[0] - 0.4 * SP : (fr[0] + fr[1]) / 2);
+          for (let d = 0; d <= SP; d++) {
+            if (cx - d > fr[0] && free(cx - d)) { cx -= d; break; }
+            if (cx + d < fr[1] && free(cx + d)) { cx += d; break; }
+          }
+          cands.push({ x: cx, pen: 0.05, q: posOf(cx) });
+        }
+        x = fr[1];
+      }
+    }
+    // n줄로 나누기: 목표 자리에 가깝고 가사가 덜 끊기는 후보를 차례로 고른다. 남은 길이가 남은 줄에 들어가야 한다
+    const tryCut = (list, n) => {
+      const out = [];
+      let last = 0;
+      for (let p = 1; p < n; p++) {
+        const target = total * p / n;
+        let best = null, cost = 1e9;
+        for (const c of list) {
+          if (c.q <= last + 2 * SP || total - c.q < 2 * SP || c.q - last > room || total - c.q > (n - p) * room) continue;
+          const d = Math.abs(c.q - target) / (total / n) + c.pen;
+          if (d < cost) { cost = d; best = c; }
+        }
+        if (!best) return null;
+        out.push(best); last = best.q;
+      }
+      return total - last <= room ? out : null;
+    };
+    // 구절이 끊기는 곳만으로 나눌 수 있으면(줄이 하나 더 늘더라도) 그렇게 하고, 안 되면 마디줄까지 쓴다
+    const nMin = Math.max(1, Math.ceil(total / room)), strong = cands.filter(c => c.pen <= 0.05);
+    let cuts = null;
+    for (let n = nMin; n <= nMin + 1 && !cuts; n++) cuts = tryCut(strong, n);
+    for (let n = nMin; n <= cands.length + 1 && !cuts; n++) cuts = tryCut(cands, n);
+    if (!cuts) cuts = cands.filter(c => c.pen !== 0.05);
+    const out = [];
+    let x0 = X0;
+    for (const x1 of cuts.map(c => c.x).sort((a, b) => a - b).concat([X1])) { out.push({ sys: part.sys, x0, x1, verse: part.verse }); x0 = x1 + 1; }
+    return out;
+  }
+
+  // opt: lines(장당 줄 수), keep(마디마다 넣을지), breaks(그 마디 뒤에서 줄을 바꿀 마디 번호 Set), chords(코드 이름 넣기),
+  //      verses('split' 절마다 따로 | 'stack' 원본처럼 겹쳐서), lyric(가사 크기 배수),
+  //      text(새로 쓸 가사. 줄 바꿈이 곧 악보를 나누는 자리다), measure(글자열의 폭을 글자 크기의 배수로 돌려주는 함수),
+  //      repeats(다시 넣을 구간들. stretchesOf 참고)
+  function plan(model, opt) {
+    opt = opt || {};
+    const { systems, bars, SP, em } = model;
+    const perSlide = Math.max(1, opt.lines || 2);
+    const keep = opt.keep || bars.map(b => b.lyric), breaks = opt.breaks || new Set();
+    const lyr = parseLyrics(opt.text, opt.measure);
+    const split = opt.verses !== 'stack' || lyr.length > 0;
+    const o = { chords: !!opt.chords, lyric: opt.lyric || 1 };
+    const empty = { lines: [], slides: [], scale: 1, scales: [], keys: [], scaleH: 1, gap: 0, keep, perSlide, fit: null, spans: [], slots: [], pen: new Float32Array(1), ends: [] };
+
+    const sx = stretchesOf(model, keep, breaks, split, opt.repeats), list = sx.list;
+    if (!list.length) return empty;
+    const seq = sequence(model, sx);
+    const fitted = lyr.length ? fit(model, sx, seq, lyr) : null;
+    const parts = fitted ? fitted.parts : list.map((t, k) => ({ k, x0: t.x0, x1: t.x1, tag: -1 }));
+
+    // 배율은 높이로 정한다: 가장 키 큰 줄 perSlide개가 한 장에 들어가야 한다(음자리표가 붙은 첫 줄의 키로 잰다)
+    const gap = 0.5 * SP, roomH = OUT_H - CONTENT_TOP - MARGIN_BOTTOM, roomW = OUT_W - 2 * MARGIN_X;
+    const typedH = Math.round(0.3 * SP) + Math.ceil(o.lyric * em * 1.2);
+    let tall = 0, preW = 0;
+    for (const p of parts) {
+      const t = list[p.k], s = systems[t.sys];
+      const sg = shapeLine(model, { segs: [{ sys: t.sys, x0: s.pre[0], x1: s.pre[1], verse: t.verse, fixed: true }, { sys: t.sys, x0: p.x0, x1: p.x1, verse: t.verse }] }, o);
+      tall = Math.max(tall, p.tag >= 0 ? sg.up + sg.dn + typedH : sg.height);
+      preW = Math.max(preW, s.pre[1] - s.pre[0] + 1);
+    }
+    let scale = Math.min(MAX_SCALE, roomH / (perSlide * tall + (perSlide - 1) * gap));
+    const scaleH = scale;
+
+    // 줄 만들기: 가사를 받은 구간은 받은 줄대로, 나머지는 가로에 맞게 나눈다
+    const lines = [];
+    for (let i = 0; i < parts.length;) {
+      const p = parts[i], t = list[p.k];
+      if (p.tag < 0) {
+        const part = { sys: t.sys, x0: p.x0, x1: p.x1, verse: t.verse };
+        // 한 마디가 가로에 안 들어가면 그만큼 더 줄인다
+        for (const b of bars) if (b.sys === t.sys && b.x0 >= p.x0 && b.x1 <= p.x1) {
+          const w = shapeLine(model, { segs: [{ sys: t.sys, x0: b.x0, x1: b.x1, verse: t.verse }] }, o).width;
+          scale = Math.min(scale, roomW / (w + preW + 0.6 * SP));
+        }
+        for (const g of autoSplit(model, part, o, roomW / scale - preW - 0.6 * SP)) lines.push({ segs: [g], tokens: null, typed: -1, verse: t.verse, rep: t.rep, lane: t.lane });
+        i++; continue;
+      }
+      let j = i + 1;
+      // 가사 글의 한 줄은 악보에서도 한 줄이다. 사이에 뺀 마디가 있거나 단이 바뀌어도 조각들을 이어 붙인다
+      while (j < parts.length && parts[j].tag === p.tag && parts[j].k === parts[j - 1].k + 1) j++;
+      const segs = [], home = new Map();
+      for (let q = i; q < j; q++) {
+        const u = parts[q], tu = list[u.k], last = segs[segs.length - 1];
+        if (last && last.sys === tu.sys && last.x1 + 1 === u.x0) last.x1 = u.x1;
+        else segs.push({ sys: tu.sys, x0: u.x0, x1: u.x1, verse: tu.verse, n: tu.n });
+        home.set(u.k, { seg: segs.length - 1, x0: u.x0, x1: u.x1 });
+      }
+      const tokens = [];
+      for (const tk of lyr[p.tag].tokens) {
+        const h = home.get(tk.k);
+        if (h) tokens.push({ s: tk.s, w: tk.w, sp: tk.sp, dash: tk.dash, seg: h.seg, x: Math.max(h.x0, Math.min(h.x1, tk.x)) });
+      }
+      // 막대는 줄의 마지막 조각이 놓인 칸에 선다
+      const end = list[parts[j - 1].k];
+      lines.push({ segs, tokens, typed: p.tag, verse: t.verse, rep: end.rep, lane: end.lane });
+      i = j;
+    }
+
+    // 장으로 묶고, 장의 첫 줄인지에 따라 줄의 처음과 끝을 다듬은 뒤 모양을 짠다
+    // 장으로 묶기: 가사 글에 빈 줄이 있으면 빈 줄에서 장을 바꾸고, 없으면 장당 줄 수대로 묶는다.
+    // 가사를 받지 않은 줄들은 언제나 장당 줄 수대로 묶는다
+    const slides = [], ends = [], paged = lyr.some(l => l.page);
+    lines.forEach((ln, i) => {
+      const prev = lines[i - 1], cur = slides[slides.length - 1];
+      const fresh = !prev || (ln.typed >= 0) !== (prev.typed >= 0) ? true
+        : ln.typed >= 0 && paged ? ln.typed !== prev.typed && lyr[ln.typed].page
+          : cur.length >= perSlide;
+      if (fresh) slides.push([ln]); else cur.push(ln);
+    });
+    for (const sl of slides) {
+      sl.forEach((ln, li) => {
+        const a = ln.segs[0], z = ln.segs[ln.segs.length - 1];
+        ln.bars = [];
+        bars.forEach((b, bi) => { const c = (b.x0 + b.x1) / 2; if (keep[bi] && ln.segs.some(g => g.sys === b.sys && c >= g.x0 && c <= g.x1)) ln.bars.push(bi); });
+        // 줄이 끝나는 자리(가사를 받은 줄 사이마다 원본 위에 막대를 세운다)
+        if (ln.typed >= 0) ends[ln.typed] = { sys: z.sys, x: z.x1, lane: ln.lane };
+        dress(model, ln, li === 0);
+        shapeLine(model, ln, o);
+      });
+    }
+    // 배율은 곡 전체에 하나다. 다만 줄이 장당 줄 수보다 많은 장과, 가로로 많이 넘치는 줄(여러 구절을 한 줄로 합친 것)이
+    // 있는 장은 그 장만 더 줄여 넣는다. 조금 넘치는 줄은 곡 전체를 그만큼 줄여 크기를 고르게 맞춘다
+    const fitH = sl => roomH / (sl.reduce((m, ln) => m + ln.height, 0) + (sl.length - 1) * gap);
+    const fitW = sl => roomW / Math.max(...sl.map(ln => ln.width));
+    const top = scale;
+    for (const sl of slides) {
+      if (sl.length <= perSlide) scale = Math.min(scale, fitH(sl));
+      for (const ln of sl) if (roomW / ln.width >= 0.92 * top) scale = Math.min(scale, roomW / ln.width);
+    }
+    const scales = slides.map(sl => Math.min(scale, fitH(sl), fitW(sl)));
+    // 장의 이름표: 장의 순서를 바꾸거나 겹쳐 넣을 때 장을 가리키는 데 쓴다(줄 나눔이 바뀌어도 첫 글자 자리가 같으면 같은 장)
+    // 줄의 이름표도 같은 식으로 붙인다(사람이 줄을 옮긴 자리를 기억하는 데 쓴다)
+    for (const ln of lines) {
+      const g = ln.segs.find(q => !q.fixed), part = lines.filter(q => q.typed === ln.typed && q.typed >= 0).indexOf(ln);
+      ln.key = ln.typed >= 0 ? 't' + slotKey(seq.slots[fitted.info[ln.typed].from]) + (part > 0 ? '+' + part : '') : 'a' + g.sys + ':' + g.x0 + ':' + g.verse + '#' + ln.rep;
+    }
+    const keys = slides.map(sl => sl[0].key);
+    const info = fitted ? { rows: fitted.info, extra: fitted.extra, rest: fitted.rest } : lyr.length ? { rows: [], extra: lyr.length, rest: true } : null;
+    const spans = list.filter(t => t.rep).map(t => ({ id: t.rep, sys: t.sys, x0: t.x0, x1: t.x1, lane: t.lane }));
+    return { lines, slides, scale, scales, keys, scaleH, gap, keep, perSlide, fit: info, slots: seq.slots, pen: seq.pen, ends, spans };
+  }
+
+  /* ---------- 6. 가사 대본으로 짜기 ---------- */
+  // 가사 글(대본)이 차례와 줄을 정한다. 줄마다 악보에서 그 줄이 적힌 자리를 따로 찾고(읽은 글자는 자리를 찾는 데만 쓴다),
+  // 찾은 구간을 오려 대본의 글자를 새로 써 넣는다. 도돌이표나 절의 차례는 읽지 않는다: 대본에 적힌 차례가 곧 부르는 차례다
+
+  // 한글 한 글자를 첫소리·가운뎃소리·끝소리로
+  function jamo(ch) {
+    const c = ch ? ch.charCodeAt(0) - 0xac00 : -1;
+    return c < 0 || c > 11171 ? null : [Math.floor(c / 588), Math.floor((c % 588) / 28), c % 28];
+  }
+  // 두 글자가 닮은 정도(0~1). 읽지 못한 자리는 어느 글자와도 조금 닮았다고 본다
+  function alike(a, b) {
+    if (!b) return 0.3;
+    if (a === b) return 1;
+    const p = jamo(a), q = jamo(b);
+    if (!p || !q) return 0;
+    return (p[0] === q[0] ? 0.4 : 0) + (p[1] === q[1] ? 0.35 : 0) + (p[2] === q[2] ? 0.25 : 0);
+  }
+  // 가사 줄(단·줄)마다 글자 자리의 열 [{ sys, row, slots: [{ x, ch, blob }] }].
+  // 읽은 글자가 있는 덩이는 읽은 글자 수만큼, 없는 덩이는 폭으로 어림한 수만큼 자리를 둔다
+  function tracksOf(model) {
+    const out = [];
+    model.systems.forEach((s, si) => s.blobs.forEach((row, ri) => {
+      const slots = [];
+      for (const b of row) {
+        if (b.dash) continue;
+        const chars = b.text ? [...b.text].filter(c => c.trim()) : [], k = chars.length || b.n, w = (b.b - b.a + 1) / k;
+        for (let q = 0; q < k; q++) slots.push({ x: b.a + (q + 0.5) * w, ch: jamo(chars[q]) ? chars[q] : '', blob: b });
+      }
+      if (slots.length) out.push({ sys: si, row: ri, slots });
+    }));
+    return out;
+  }
+
+  const BASE = 0.3, SKIP = 0.45;
+  // 줄 text를 자리 열 seq의 어느 구간에 놓는 것이 가장 맞는지. 구간의 앞뒤는 자유롭고(starts를 주면 그 자리에서만 시작), 줄의 글자는 모두 쓴다.
+  // 자리가 하나 남거나(악보에 군더더기) 글자가 하나 남는(악보에서 글자를 놓침) 것을 조금씩 허용한다.
+  // 끝나는 자리마다 가장 좋은 것 하나씩 [{ score, a, b }] (a, b: 맞댄 첫 자리와 끝 자리)
+  function alignLine(text, seq, starts) {
+    const N = text.length, M = seq.length, D = [], from = [];
+    for (let i = 0; i <= N; i++) { D.push(new Float32Array(M + 1).fill(-1e9)); from.push(new Int8Array(M + 1)); }
+    for (let j = 0; j <= M; j++) D[0][j] = !starts || starts(j) ? 0 : -1e9;
+    for (let i = 0; i <= N; i++) for (let j = 0; j <= M; j++) {
+      const v = D[i][j];
+      if (v < -1e8) continue;
+      if (i < N && j < M) { const w = v + alike(text[i], seq[j].ch) - BASE; if (w > D[i + 1][j + 1]) { D[i + 1][j + 1] = w; from[i + 1][j + 1] = 1; } }
+      if (i > 0 && i < N && j < M && v - SKIP > D[i][j + 1]) { D[i][j + 1] = v - SKIP; from[i][j + 1] = 2; }
+      if (i < N && v - SKIP > D[i + 1][j]) { D[i + 1][j] = v - SKIP; from[i + 1][j] = 3; }
+    }
+    const out = [];
+    for (let e = 0; e <= M; e++) {
+      if (D[N][e] < -1e8) continue;
+      let i = N, j = e, first = -1, last = -1;
+      while (i > 0) { const f = from[i][j]; if (f === 1) { i--; j--; if (last < 0) last = j; first = j; } else if (f === 2) j--; else i--; }
+      if (first >= 0) out.push({ score: D[N][e], a: first, b: last });
+    }
+    return out;
+  }
+  // 구간이 정해진 줄: 글자마다 그 구간의 어느 자리인지(없으면 -1). 글자와 자리를 모두 차례대로 쓴다
+  function matchUp(text, slots) {
+    const N = text.length, M = slots.length;
+    if (N === M) return text.map((_, i) => i);
+    const D = [], from = [];
+    for (let i = 0; i <= N; i++) { D.push(new Float32Array(M + 1).fill(-1e9)); from.push(new Int8Array(M + 1)); }
+    D[0][0] = 0;
+    for (let i = 0; i <= N; i++) for (let j = 0; j <= M; j++) {
+      const v = D[i][j];
+      if (v < -1e8) continue;
+      if (i < N && j < M) { const w = v + alike(text[i], slots[j].ch) - BASE; if (w > D[i + 1][j + 1]) { D[i + 1][j + 1] = w; from[i + 1][j + 1] = 1; } }
+      if (j < M && v - SKIP > D[i][j + 1]) { D[i][j + 1] = v - SKIP; from[i][j + 1] = 2; }
+      if (i < N && v - SKIP > D[i + 1][j]) { D[i + 1][j] = v - SKIP; from[i + 1][j] = 3; }
+    }
+    const map = new Array(N).fill(-1);
+    for (let i = N, j = M; i > 0 || j > 0;) { const f = from[i][j]; if (f === 1) { i--; j--; map[i] = j; } else if (f === 2) j--; else i--; }
+    return map;
+  }
+
+  // 대본의 줄들을 차례대로 놓되, 줄마다 후보를 여럿 들고 가서 전체로 가장 맞는 조합을 고른다.
+  // 앞 줄이 끝난 바로 다음 자리에서 시작하는 후보는 더 믿는다(대본의 줄은 대개 악보에서도 이어져 있다).
+  // 어디에도 맞지 않는 줄은 못 찾은 것으로 둔다.
+  //  lines: [{ text: [글자…], pin: { A: { k, i }, B: { k, i } } | null }]  pin은 사람이 잡아 준 구간(k 가사 줄 번호, i 자리 번호)
+  //  → 줄마다 { A, B, q(0~1 맞은 정도), near(앞 줄 바로 뒤에서 이어졌는지), pinned, parts } 또는 null
+  //     parts: 줄이 악보의 두 군데에 나뉘어 적혔을 때(2절의 끝과 2번 묶음표처럼) 그 두 구간 [{ A, B, n(글자 수) }, …]
+  function locate(tracks, lines, opt) {
+    const o = Object.assign({ none: 0.38, bonus: 0.25, keep: 8 }, opt);
+    // 줄이 지나갈 수 있는 길: 가사 줄 하나, 또는 그 줄에서 다음 단의 가사 줄로 이어지는 것
+    const paths = [];
+    tracks.forEach((t, k) => {
+      const own = t.slots.map((s, i) => ({ ch: s.ch, k, i }));
+      paths.push({ split: -1, seq: own });
+      const nextSys = tracks.filter(u => u.sys > t.sys).map(u => u.sys).sort((a, b) => a - b)[0];
+      tracks.forEach((u, q) => { if (u.sys === nextSys) paths.push({ split: own.length, seq: own.concat(u.slots.map((s, i) => ({ ch: s.ch, k: q, i }))) }); });
+    });
+    const follows = (A, e) => !!e && ((A.k === e.k && A.i === e.i + 1)
+      || (A.i === 0 && e.i === tracks[e.k].slots.length - 1 && tracks[A.k].sys > tracks[e.k].sys && tracks[A.k].sys <= tracks[e.k].sys + 2));
+    // 줄 하나의 후보들: 어디서든 시작하는 것 가운데 좋은 것들과, 앞 줄 후보의 끝 바로 뒤에서 시작하는 것
+    const candidates = (text, ends) => {
+      const full = (1 - BASE) * text.length, found = new Map();
+      const add = (p, c) => {
+        if (p.split >= 0 && (c.a >= p.split || c.b < p.split)) return;             // 이어진 길은 두 줄에 걸칠 때만
+        const A = p.seq[c.a], B = p.seq[c.b], key = A.k + ':' + A.i + ':' + B.k + ':' + B.i, q = c.score / full;
+        if (!found.has(key) || found.get(key).q < q) found.set(key, { q, A: { k: A.k, i: A.i }, B: { k: B.k, i: B.i }, seq: p.seq.slice(c.a, c.b + 1) });
+      };
+      for (const p of paths) {
+        for (const c of alignLine(text, p.seq)) add(p, c);
+        if (ends.length) for (const c of alignLine(text, p.seq, j => j < p.seq.length && ends.some(e => follows(p.seq[j], e)))) add(p, c);
+      }
+      const all = [...found.values()].sort((a, b) => b.q - a.q);
+      // 한 군데로 놓으면 줄의 한쪽 끝 세 글자 이상이 통째로 안 맞는 줄: 앞부분과 뒷부분(저마다 세 글자 이상)을 따로 찾아
+      // 둘 다 잘 맞고 이은 것이 훨씬 나으면 그것도 후보다(대본의 글자가 악보와 한두 자 다른 줄은 여기에 들지 않는다)
+      const loose = c => {
+        const map = matchUp(text, c.seq), bad = text.map((ch, i) => map[i] < 0 || alike(ch, c.seq[map[i]].ch) < 0.7);
+        let head = 0, tail = 0;
+        while (head < bad.length && bad[head]) head++;
+        while (tail < bad.length && bad[bad.length - 1 - tail]) tail++;
+        return Math.max(head, tail) >= 3;
+      };
+      if (text.length >= 6 && (!all.length || (all[0].q < 0.85 && loose(all[0])))) {
+        const bestOf = part => {
+          let top = null;
+          for (const p of paths) for (const c of alignLine(part, p.seq)) {
+            if (p.split >= 0 && (c.a >= p.split || c.b < p.split)) continue;
+            if (!top || c.score > top.score) top = { score: c.score, A: { k: p.seq[c.a].k, i: p.seq[c.a].i }, B: { k: p.seq[c.b].k, i: p.seq[c.b].i }, n: part.length };
+          }
+          return top;
+        };
+        let two = null;
+        for (let cut = 3; cut <= text.length - 3; cut++) {
+          const a = bestOf(text.slice(0, cut)), b = a && bestOf(text.slice(cut));
+          if (!b || Math.min(a.score / cut, b.score / (text.length - cut)) < 0.75 * (1 - BASE)) continue;
+          if (!two || a.score + b.score > two.score) two = { score: a.score + b.score, a, b };
+        }
+        const q = two ? two.score / full - 0.1 : -1;
+        if (q > (all.length ? all[0].q : 0) + 0.15) all.unshift({ q, A: two.a.A, B: two.b.B, parts: [two.a, two.b] });
+      }
+      return all.slice(0, o.keep).concat(all.slice(o.keep).filter(c => ends.some(e => follows(c.A, e))));
+    };
+    // 상태: 여기까지 놓은 한 가지 방법 { total, end(마지막으로 놓은 줄의 끝), pick(이 줄의 후보 또는 null), back }
+    let beam = [{ total: 0, end: null, pick: null, back: null }];
+    for (const ln of lines) {
+      const next = [];
+      if (ln.pin) for (const st of beam) next.push({ total: st.total + 1, end: ln.pin.B, pick: { q: 1, A: ln.pin.A, B: ln.pin.B, pinned: true }, near: follows(ln.pin.A, st.end), back: st });
+      else {
+        const cands = ln.text.length ? candidates(ln.text, beam.map(b => b.end).filter(Boolean)) : [];
+        for (const st of beam) {
+          next.push({ total: st.total + o.none, end: st.end, pick: null, back: st });
+          for (const c of cands) { const near = follows(c.A, st.end); next.push({ total: st.total + c.q + (near ? o.bonus : 0), end: c.B, pick: c, near, back: st }); }
+        }
+      }
+      // 같은 자리에서 끝난 것끼리는 가장 좋은 것만 남긴다
+      const best = new Map();
+      for (const n of next) { const key = n.end ? n.end.k + ':' + n.end.i : '-'; if (!best.has(key) || best.get(key).total < n.total) best.set(key, n); }
+      beam = [...best.values()].sort((a, b) => b.total - a.total).slice(0, 4 * o.keep);
+    }
+    const out = [];
+    for (let st = beam[0]; st && st.back; st = st.back) out.unshift(st.pick ? { A: st.pick.A, B: st.pick.B, q: st.pick.q, near: !!st.near, pinned: !!st.pick.pinned, parts: st.pick.parts || null } : null);
+    return out;
+  }
+
+  // 글자 자리마다 제 음표를 짝짓는다: 글자와 (이어 받는 음이 아닌) 음표를 왼쪽부터 차례를 지키며 가로 자리가 가장 가깝게.
+  // 음표가 글자보다 적게 읽혔으면 짝짓지 않는다
+  function pairNotes(xs, on) {
+    const n = xs.length, m = on.length, out = new Array(n).fill(null);
+    if (!n || m < n) return out;
+    const INF = 1e15, cost = [], pick = [];
+    for (let i = 0; i < n; i++) {
+      cost.push(new Float64Array(m).fill(INF)); pick.push(new Int32Array(m).fill(-1));
+      let best = INF, arg = -1;
+      for (let j = i; j < m; j++) {
+        if (i && j > 0 && cost[i - 1][j - 1] < best) { best = cost[i - 1][j - 1]; arg = j - 1; }
+        if (i && arg < 0) continue;
+        cost[i][j] = Math.abs(xs[i] - on[j].x) + (i ? best : 0); pick[i][j] = arg;
+      }
+    }
+    let j = -1, best = INF;
+    for (let q = n - 1; q < m; q++) if (cost[n - 1][q] < best) { best = cost[n - 1][q]; j = q; }
+    for (let i = n - 1; i >= 0 && j >= 0; i--) { out[i] = on[j]; j = pick[i][j]; }
+    return out;
+  }
+  // 단 s의 lo~hi 열에서 악보 잉크가 한 칸에 얼마나 있는지
+  const inkAt = (model, s, x) => { let n = 0; for (let y = s.upLimit; y <= s.staffBottom; y++) { const o = y * model.W + x; if (model.sym[o] && !model.text[o]) n++; } return n; };
+  // 가장 넓게 빈(오선만 지나는) 곳의 가운데 열. 없으면 -1
+  function widestFree(model, s, lo, hi) {
+    let best = null, run = null;
+    for (let x = lo; x <= hi + 1; x++) {
+      if (x <= hi && !inkAt(model, s, x)) { if (run) run[1] = x; else run = [x, x]; }
+      else if (run) { if (!best || run[1] - run[0] > best[1] - best[0]) best = run; run = null; }
+    }
+    return best ? (best[0] + best[1]) >> 1 : -1;
+  }
+  // 가사 줄 c(단 s, 그 단의 마디 own, 글자 자리 t.slots, 짝지은 음표 noteOf)에서 i번째 글자 앞을 가르는 열(왼쪽 조각의 마지막 열).
+  // 앞 글자의 마지막 음표(붙임줄로 이어 받는 음까지)와 이 글자의 음표 사이에 마디줄이 있으면 마디줄에서,
+  // 없으면 앞 음표 바로 뒤(쉼표 앞)의 빈칸에서, 빈칸이 없으면 잉크가 가장 적은 열에서 가른다
+  function cutBefore(model, c, i) {
+    const { SP } = model, { t, s, own, noteOf } = c;
+    const L = t.slots[i - 1], R = t.slots[i], next = noteOf[i], from = noteOf[i - 1];
+    const inner = own.slice(0, -1).map(b => b.x1);
+    if (next) {
+      let last = null;
+      for (const q of s.notes) if (q.x < next.x && q.x >= (from ? from.x : own[0].x0) && (!last || q.x > last.x)) last = q;
+      if (last) {
+        const line = inner.find(x => x > last.x && x < next.x);
+        if (line !== undefined) return line;
+        const rest = s.rests.find(q => q[0] > last.x && q[0] < next.x);
+        const lo = Math.round(last.x + 0.6 * SP), hi = Math.round((rest ? rest[0] : next.x - 0.6 * SP) - 1);
+        const x = widestFree(model, s, lo, hi);
+        if (x >= 0) return x;
+        let thin = -1, least = Infinity;
+        for (let q = lo; q <= hi; q++) { const ink = inkAt(model, s, q); if (ink < least) { least = ink; thin = q; } }
+        if (thin >= 0) return thin;
+      }
+    }
+    // 음표를 짝짓지 못한 곳: 가사 틈에 놓인 마디줄, 없으면 가장 넓은 빈칸
+    const a = L.blob === R.blob ? Math.round((L.x + R.x) / 2) : L.blob.b + 1, b = L.blob === R.blob ? a : R.blob.a - 1;
+    const lines = inner.filter(x => x >= a - 0.5 * SP && x <= b + 0.5 * SP);
+    if (lines.length) return lines[lines.length - 1];
+    const lo = Math.max(own[0].x0 + 1, Math.round(a - 0.3 * SP)), hi = Math.min(own[own.length - 1].x1 - 1, Math.round(b + 0.3 * SP));
+    const x = widestFree(model, s, lo, hi);
+    return x >= 0 ? x : Math.max(lo, Math.min(hi, (a + b) >> 1));
+  }
+
+  // opt: text(가사 대본), lines(장당 줄 수. 대본에 빈 줄이 있으면 빈 줄에서 장을 바꾼다), lyric(가사 크기 배수), chords, measure,
+  //      pins(사람이 잡아 준 구간: 줄 이름표 → { from: { sys, row, i }, to: { sys, row, i } })
+  // 돌려주는 것은 plan과 같은 꼴(lines, slides, scale, scales, keys, scaleH, gap, perSlide)에 더해
+  //  script: 대본의 줄마다 { row(가사 칸의 몇째 줄), key(이름표), ok, weak(덜 맞아서 살펴볼 줄), pinned, two(두 군데에 나뉜 줄), from, to, span: [{ sys, row, x0, x1 }], slide }
+  //  tracks: 가사 줄마다 글자 자리의 열(원본 위에서 구간을 잡을 때 쓴다)
+  function planScript(model, opt) {
+    opt = opt || {};
+    const { systems, bars, SP, em } = model;
+    const perSlide = Math.max(1, opt.lines || 2), o = { chords: !!opt.chords, lyric: opt.lyric || 1 };
+    const lyr = parseLyrics(opt.text, opt.measure), tracks = tracksOf(model);
+    const trackAt = z => tracks.findIndex(t => t.sys === z.sys && t.row === z.row);
+    // 줄의 이름표: 견줄 글자(띄어쓰기와 부호를 뺀 것)와 같은 글자의 줄 가운데 몇째인지
+    const seen = new Map();
+    const script = lyr.map(L => {
+      const units = L.tokens.filter(t => t.u > 0), text = units.map(t => [...t.s][0]), id = text.join(''), nth = seen.get(id) || 0;
+      seen.set(id, nth + 1);
+      return { row: L.row, page: L.page, L, text, key: id + '#' + nth };
+    });
+    const pinOf = q => {
+      const p = (opt.pins || {})[q.key];
+      if (!p) return null;
+      const a = trackAt(p.from), b = trackAt(p.to);
+      if (a < 0 || b < 0 || !tracks[a].slots[p.from.i] || !tracks[b].slots[p.to.i]) return null;
+      if (a === b ? p.from.i > p.to.i : tracks[b].sys <= tracks[a].sys) return null;
+      return { A: { k: a, i: p.from.i }, B: { k: b, i: p.to.i } };
+    };
+    const found = locate(tracks, script.map(q => ({ text: q.text, pin: pinOf(q) })));
+
+    // 가사 줄마다 자를 때 쓸 것들
+    const ctxs = new Map();
+    const ctx = k => {
+      if (!ctxs.has(k)) { const t = tracks[k], s = systems[t.sys]; ctxs.set(k, { t, s, own: bars.filter(b => b.sys === t.sys), noteOf: pairNotes(t.slots.map(q => q.x), s.notes.filter(q => !q.tied)) }); }
+      return ctxs.get(k);
+    };
+    const barAt = (c, x) => c.own.find(b => x >= b.x0 && x <= b.x1) || (x < c.own[0].x0 ? c.own[0] : c.own[c.own.length - 1]);
+    // 줄의 왼쪽 끝: 첫 글자 앞을 가른 자리. 다만 그 글자의 마디보다 앞선 마디(쉼표뿐인 마디)는 넣지 않는다
+    const leftOf = (k, i) => { const c = ctx(k), b = barAt(c, (c.noteOf[i] || c.t.slots[i]).x).x0; return i > 0 ? Math.max(cutBefore(model, c, i) + 1, b) : b; };
+    // 줄의 오른쪽 끝: 다음 글자 앞을 가른 자리. 다만 끝 글자의 음(붙임줄로 이어 받는 음까지)이 든 마디를 넘지 않는다
+    const rightOf = (k, j) => {
+      const c = ctx(k);
+      let x = (c.noteOf[j] || c.t.slots[j]).x;
+      const nextOn = Math.min(Infinity, ...c.s.notes.filter(q => !q.tied && q.x > x).map(q => q.x));
+      for (const h of c.s.held) if (h > x && h < nextOn) x = Math.max(x, h);
+      const b = barAt(c, x).x1;
+      return j < c.t.slots.length - 1 ? Math.min(cutBefore(model, c, j + 1), b) : b;
+    };
+
+    const lines = [], info = [];
+    script.forEach((q, k) => {
+      const f = found[k];
+      if (!f) { info.push({ row: q.row, key: q.key, ok: false }); return; }
+      const ta = tracks[f.A.k], tb = tracks[f.B.k], segs = [], S = [];
+      const take = (k2, a, b, seg) => { const t = tracks[k2]; for (let i = a; i <= b; i++) S.push({ x: t.slots[i].x, ch: t.slots[i].ch, seg }); };
+      // 줄의 구간(두 군데에 나뉘어 적힌 줄은 구간이 둘): 한 가사 줄 안이면 조각 하나, 다음 단으로 넘어가면 두 조각
+      for (const z of f.parts || [f]) {
+        const t1 = tracks[z.A.k], t2 = tracks[z.B.k], n = segs.length;
+        if (z.A.k === z.B.k) {
+          take(z.A.k, z.A.i, z.B.i, n);
+          segs.push({ sys: t1.sys, x0: leftOf(z.A.k, z.A.i), x1: rightOf(z.A.k, z.B.i), verse: t1.row });
+        } else {
+          const ca = ctx(z.A.k), cb = ctx(z.B.k);
+          take(z.A.k, z.A.i, t1.slots.length - 1, n); take(z.B.k, 0, z.B.i, n + 1);
+          segs.push({ sys: t1.sys, x0: leftOf(z.A.k, z.A.i), x1: ca.own[ca.own.length - 1].x1, verse: t1.row });
+          segs.push({ sys: t2.sys, x0: cb.own[0].x0, x1: rightOf(z.B.k, z.B.i), verse: t2.row });
+        }
+      }
+      for (const g of segs) if (g.x1 < g.x0) g.x1 = g.x0;
+      // 글자마다 놓을 자리: 맞댄 글자 자리. 자리를 못 받은 글자는 양옆 글자 사이의 남는 음표에, 음표 수가 맞지 않으면 그 사이에 고르게
+      const map = matchUp(q.text, S), at = q.text.map((_, u) => (map[u] >= 0 ? { x: S[map[u]].x, seg: S[map[u]].seg } : null));
+      for (let u = 0; u < at.length; u++) {
+        if (at[u]) continue;
+        let v = u;
+        while (v < at.length && !at[v]) v++;
+        const P = at[u - 1] || null, N = at[v] || null, n = v - u, seg = P ? P.seg : N ? N.seg : 0, g = segs[seg];
+        const lo = P && P.seg === seg ? P.x : g.x0, hi = N && N.seg === seg ? N.x : g.x1;
+        const free = systems[g.sys].notes.filter(z => !z.tied && z.x > lo + 0.3 * em && z.x < hi - 0.3 * em).map(z => z.x);
+        for (let w = 0; w < n; w++) at[u + w] = { x: free.length === n ? free[w] : lo + (hi - lo) * (w + 1) / (n + 1), seg };
+        u = v - 1;
+      }
+      const tokens = [];
+      let u = 0;
+      for (const tk of q.L.tokens) {
+        let a;
+        if (tk.u > 0) a = at[u++];
+        else {
+          const P = u > 0 ? at[u - 1] : null, N = u < at.length ? at[u] : null;
+          a = P && N && P.seg === N.seg ? { x: (P.x + N.x) / 2, seg: P.seg } : P ? { x: P.x + 0.7 * em, seg: P.seg } : N ? { x: N.x - 0.7 * em, seg: N.seg } : { x: segs[0].x0, seg: 0 };
+        }
+        const g = segs[a.seg];
+        tokens.push({ s: tk.s, w: tk.w, sp: tk.sp, dash: tk.dash, seg: a.seg, x: Math.max(g.x0, Math.min(g.x1, a.x)) });
+      }
+      const ln = { segs, tokens, typed: k, verse: ta.row, key: 'L' + q.key };
+      lines.push(ln);
+      info.push({
+        row: q.row, key: q.key, ok: true, weak: !f.pinned && f.q < 0.6, pinned: f.pinned, two: !!f.parts, line: ln,
+        from: { sys: ta.sys, row: ta.row, i: f.A.i }, to: { sys: tb.sys, row: tb.row, i: f.B.i },
+        span: segs.map(g => ({ sys: g.sys, row: g.verse, x0: g.x0, x1: g.x1 }))
+      });
+    });
+
+    // 배율은 높이로 정한다: 가장 키 큰 줄 perSlide개가 한 장에 들어가야 한다(음자리표가 붙은 첫 줄의 키로 잰다)
+    const gap = 0.5 * SP, roomH = OUT_H - CONTENT_TOP - MARGIN_BOTTOM, roomW = OUT_W - 2 * MARGIN_X;
+    const typedH = Math.round(0.3 * SP) + Math.ceil(o.lyric * em * 1.2);
+    let tall = 0;
+    for (const ln of lines) {
+      const g0 = ln.segs[0], s = systems[g0.sys];
+      const sg = shapeLine(model, { segs: [{ sys: g0.sys, x0: s.pre[0], x1: s.pre[1], verse: g0.verse, fixed: true }].concat(ln.segs.map(g => Object.assign({}, g))) }, o);
+      tall = Math.max(tall, sg.up + sg.dn + typedH);
+    }
+    let scale = Math.min(MAX_SCALE, roomH / (perSlide * Math.max(1, tall) + (perSlide - 1) * gap));
+    const scaleH = scale;
+
+    // 장으로 묶기: 대본에 빈 줄이 있으면 빈 줄에서 장을 바꾸고, 없으면 장당 줄 수대로 묶는다(못 찾은 줄은 건너뛴다)
+    const slides = [], paged = lyr.some(l => l.page);
+    let fresh = true;
+    info.forEach((r, k) => {
+      if (paged && script[k].page) fresh = true;
+      if (!r.ok) return;
+      const cur = slides[slides.length - 1];
+      if (!cur || (paged ? fresh : cur.length >= perSlide)) slides.push([r.line]); else cur.push(r.line);
+      fresh = false;
+      r.slide = slides.length - 1;
+    });
+    for (const sl of slides) sl.forEach((ln, li) => { dress(model, ln, li === 0); shapeLine(model, ln, o); });
+    // 배율은 곡 전체에 하나다. 다만 줄이 장당 줄 수보다 많은 장과 가로로 많이 넘치는 줄이 있는 장은 그 장만 더 줄여 넣는다
+    const fitH = sl => roomH / (sl.reduce((m, ln) => m + ln.height, 0) + (sl.length - 1) * gap);
+    const fitW = sl => roomW / Math.max(...sl.map(ln => ln.width));
+    const top = scale;
+    for (const sl of slides) {
+      if (sl.length <= perSlide) scale = Math.min(scale, fitH(sl));
+      for (const ln of sl) if (roomW / ln.width >= 0.92 * top) scale = Math.min(scale, roomW / ln.width);
+    }
+    const scales = slides.map(sl => Math.min(scale, fitH(sl), fitW(sl)));
+    for (const r of info) delete r.line;
+    return { lines, slides, scale, scales, keys: slides.map(sl => sl[0].key), scaleH, gap, perSlide, script: info, tracks };
+  }
+
+  /* ---------- 7. 가사 글 다루기 ---------- */
+
+  const slotKey = t => t.sys + ':' + t.ri + ':' + t.blob.a + ':' + t.q + '#' + t.rep;
+  const lineText = toks => toks.map((t, i) => (i && t.sp ? ' ' : '') + t.s).join('');
+  const joinLines = L => L.map((l, i) => (i && l.page ? '\n' : '') + lineText(l.tokens)).join('\n');
+  // 낱개들을 길이 비율 f(0~1)에 가장 가까운 자리에서 둘로 가른다
+  // 장 바꿈을 n줄마다 다시 놓는다
+  function repage(text, n, measure) {
+    const L = parseLyrics(text, measure);
+    L.forEach((l, i) => { l.page = i > 0 && i % Math.max(1, n) === 0; });
+    return joinLines(L);
+  }
+  // 읽어 낸 가사(덩이마다 blob.text)로 가사 글을 짠다.
+  // 줄 나눔: 악보에서 이어지지 않는 곳은 반드시 나누고, 이어진 구간 안에서는 가로에 들어가는 한 줄을 채우되
+  // 가사가 넓게 빈 곳·마디줄에서 나누는 쪽을 고른다. 끝으로 실제 너비를 재어 넘치는 줄은 더 나눈다.
+  function draft(model, opt) {
+    opt = opt || {};
+    const { bars, systems } = model;
+    const keep = opt.keep || bars.map(b => b.lyric), breaks = opt.breaks || new Set();
+    const sx = stretchesOf(model, keep, breaks, true, opt.repeats), { slots, pen } = sequence(model, sx), N = slots.length;
+    if (!N) return '';
+    const start = new Uint8Array(N), hard = new Uint8Array(N + 1);
+    hard[0] = hard[N] = 1;
+    for (let c = 1; c < N; c++) {
+      const L = slots[c - 1], R = slots[c];
+      let joined = true;
+      for (let k = L.k; k < R.k; k++) joined = joined && sx.link[k];
+      // 토막 사이에서 구절이 끝난 자리도 반드시 나눈다
+      hard[c] = !joined || (L.k !== R.k && pen[c] === 0) ? 1 : 0; start[c] = hard[c];
+    }
+    // 장은 장당 줄 수마다 바꾼다(빈 줄)
+    const perSlide = Math.max(1, opt.lines || 2);
+    const write = () => {
+      let out = '', inPage = 1;
+      slots.forEach((t, c) => {
+        // 한글이 글자 수대로 읽힌 덩이는 자리마다 한 자씩, 그 밖의 덩이(로마자 낱말 등)는 첫 자리에 통째로 적는다
+        const g = [...(t.blob.text || '')], whole = g.length && !(g.length === t.blob.n && g.every(ch => isWide(ch) || ch === '\u25a1'));
+        const ch = whole ? (t.q ? '' : (c && !start[c] ? ' ' : '') + g.join('')) : g[t.q] || '\u25a1';
+        if (c && start[c]) {
+          // 장은 줄 수가 차면 바꾸고, 악보에서 앞으로 되돌아가는 자리(뒤로 보낸 2절이 시작하는 곳)에서도 바꾼다
+          const L = slots[c - 1], back = sx.list[t.k].bars[0] < sx.list[L.k].bars[0];
+          const page = inPage >= perSlide || back;
+          out += page ? '\n\n' : '\n';
+          inPage = page ? 1 : inPage + 1;
+        }
+        out += ch;
+      });
+      return out;
+    };
+    const roomW = OUT_W - 2 * MARGIN_X;
+    // 줄의 너비 어림: 원본에서 차지하는 가로 길이에, 가사를 키우느라 벌어지는 몫과 음자리표 자리를 더한다
+    const first = plan(model, Object.assign({}, opt, { text: write() }));
+    const room = roomW / first.scaleH, preW = Math.max(...systems.map(s => s.pre[1] - s.pre[0] + 1));
+    const at = new Float64Array(N), edge = new Float64Array(N + 1);
+    let off = 0;
+    slots.forEach((t, c) => {
+      const u = sx.list[t.k];
+      if (c && slots[c - 1].k !== t.k) off += sx.list[slots[c - 1].k].x1 - sx.list[slots[c - 1].k].x0 + 1;
+      at[c] = off + t.x - u.x0;
+    });
+    for (let c = 0; c <= N; c++) {
+      const L = slots[c - 1], R = slots[c];
+      edge[c] = !L ? at[0] - R.x + sx.list[R.k].x0 : !R ? at[N - 1] + sx.list[L.k].x1 - L.x : L.k === R.k ? (at[c - 1] + at[c]) / 2 : at[c] - R.x + sx.list[R.k].x0;
+    }
+    // 한 줄에 들어가는지는 글자 자리마다 차지할 너비로 잰다: 그 자리의 악보(음표가 없는 빈 열은 줄여 붙인다)와 키운 글자 가운데 넓은 쪽.
+    // 음표가 성긴 악보는 원본에서 길어 보여도 줄여 붙이면 한 줄에 든다. 줄의 길고 짧음(est)은 원본에서 차지하는 길이로 견준다
+    const tight = Math.round(0.7 * model.SP), glyph = 1.05 * Math.max(1, opt.lyric || 1) * model.em, { sym, W } = model, chordText = model.text;
+    const sum = new Float64Array(N + 1);
+    slots.forEach((t, c) => {
+      const u = sx.list[t.k], s = systems[t.sys], L = slots[c - 1], R = slots[c + 1];
+      const xa = Math.round(L && L.k === t.k ? (L.x + t.x) / 2 : u.x0), xb = Math.round(R && R.k === t.k ? (R.x + t.x) / 2 : u.x1);
+      let w = 0, run = 0;
+      for (let x = xa; x <= xb; x++) {
+        let on = false;
+        for (let y = s.upLimit; y <= s.staffBottom && !on; y++) { const o = y * W + x; on = !!sym[o] && !chordText[o]; }
+        if (on) { w += 1 + Math.min(run, tight); run = 0; } else run++;
+      }
+      sum[c + 1] = sum[c] + Math.max(w + Math.min(run, tight), glyph);
+    });
+    const fits = (p, q) => sum[q] - sum[p] + preW <= room;
+    const est = (p, q) => 1.2 * (edge[q] - edge[p]) + preW;
+    for (let a = 0; a < N;) {
+      let b = a + 1;
+      while (!hard[b]) b++;
+      // 이어진 구간 [a,b)를 줄들로: 줄 바꾸는 자리의 값과 줄마다 남는 가로를 함께 줄인다
+      const f = new Float64Array(b - a + 1).fill(Infinity), from = new Int32Array(b - a + 1);
+      f[0] = 0;
+      for (let c = a + 1; c <= b; c++) for (let q = a; q < c; q++) {
+        const w = est(q, c);
+        if (!fits(q, c) && c - q > 1) continue;
+        // 원본에서 긴 줄(줄여 붙여야 드는 줄)은 낱말 가운데를 끊는 것보다 나을 때만 쓴다
+        const slack = Math.max(0, 1 - w / room), over = Math.max(0, w / room - 1);
+        const v = f[q - a] + (q > a ? 3 * pen[q] : 0) + 1.5 * slack * slack + (over > 0 && c - q > 1 ? 1.5 + 3 * over : 0);
+        if (v < f[c - a]) { f[c - a] = v; from[c - a] = q; }
+      }
+      for (let c = b; c > a; c = from[c - a]) if (from[c - a] > a) start[from[c - a]] = 1;
+      a = b;
+    }
+    let text = write();
+    for (let round = 0; round < 16; round++) {
+      const pl = plan(model, Object.assign({}, opt, { text }));
+      if (!pl.fit) break;
+      let worst = -1, over = 1.0;
+      for (const ln of pl.lines) { const v = ln.width * pl.scaleH / roomW; if (ln.typed >= 0 && v > over) { over = v; worst = ln.typed; } }
+      const r = worst >= 0 ? pl.fit.rows[worst] : null;
+      if (!r || r.to - r.from < 2) break;
+      let best = -1, cost = Infinity;
+      for (let c = r.from + 1; c < r.to; c++) {
+        const v = pen[c] + 2 * Math.abs((c - r.from) / (r.to - r.from) - 0.5);
+        if (v < cost) { cost = v; best = c; }
+      }
+      if (best < 0 || start[best]) break;
+      start[best] = 1; text = write();
+    }
+    return text;
+  }
+
+  /* ---------- 8. 장 그리기 ---------- */
+
+  // 1차원 거리 변환(제곱 거리, Felzenszwalb)
+  function edt1d(f, n, d, v, z) {
+    let k = 0; v[0] = 0; z[0] = -1e20; z[1] = 1e20;
+    for (let q = 1; q < n; q++) {
+      let s;
+      for (;;) { const p = v[k]; s = ((f[q] + q * q) - (f[p] + p * p)) / (2 * q - 2 * p); if (s <= z[k] && k > 0) k--; else break; }
+      k++; v[k] = q; z[k] = s; z[k + 1] = 1e20;
+    }
+    k = 0;
+    for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; const p = v[k]; d[q] = (q - p) * (q - p) + f[p]; }
+  }
+  function distanceTo(mask, w, h) {
+    const INF = 1e12, out = new Float32Array(w * h), n = Math.max(w, h);
+    const f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
+    for (let x = 0; x < w; x++) {
+      for (let y = 0; y < h; y++) f[y] = mask[y * w + x] ? 0 : INF;
+      edt1d(f, h, d, v, z);
+      for (let y = 0; y < h; y++) out[y * w + x] = d[y];
+    }
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) f[x] = out[y * w + x];
+      edt1d(f, w, d, v, z);
+      for (let x = 0; x < w; x++) out[y * w + x] = Math.sqrt(d[x]);
+    }
+    return out;
+  }
+
+  // 장 안에서 줄마다 놓이는 자리(화소): { key, x, y, w, h }. y는 줄의 위 끝, h는 가사까지의 높이.
+  // 남는 세로 공간의 일부를 줄 사이에 두고, 덩어리 전체는 화면 한가운데에 오도록 올려 놓는다
+  // (제목 띠 때문에 위는 CONTENT_TOP부터라, 띠 아래 구역의 가운데에 두면 아래로 처져 보인다).
+  // 첫 줄은 왼쪽, 다음 줄은 오른쪽으로 엇갈려 놓는다. moves: 줄 이름표 → 사람이 옮긴 만큼 [dx, dy]
+  function place(pl, index, moves) {
+    const lines = pl.slides[index] || [], s = pl.scales[index] || pl.scale;
+    const roomH = OUT_H - CONTENT_TOP - MARGIN_BOTTOM, used = lines.reduce((m, ln) => m + ln.height * s, 0);
+    const free = Math.max(0, roomH - used - pl.gap * s * (lines.length - 1));
+    const between = lines.length > 1 ? pl.gap * s + Math.min(free * 0.4 / (lines.length - 1), 0.3 * used / lines.length) : 0;
+    const spare = roomH - used - between * (lines.length - 1);
+    let y = CONTENT_TOP + Math.max(0, (spare + MARGIN_BOTTOM - CONTENT_TOP) / 2);
+    return lines.map((ln, li) => {
+      const w = Math.round(ln.width * s), h = Math.round(ln.height * s), mv = moves && moves[ln.key];
+      let x = li % 2 === 0 || lines.length === 1 ? MARGIN_X : Math.max(MARGIN_X, OUT_W - MARGIN_X - w), top = Math.round(y);
+      if (mv) { x = Math.max(0, Math.min(Math.max(0, OUT_W - w), x + mv[0])); top = Math.max(0, Math.min(Math.max(0, OUT_H - h), top + mv[1])); }
+      y += ln.height * s + between;
+      return { key: ln.key, x, y: top, w, h };
+    });
+  }
+
+  // 장 하나를 RGBA로. opt.chords: 코드 이름 넣기, opt.outline: 흰 테두리 굵기(화소, 0이면 없음), opt.moves: 사람이 옮긴 줄 자리(place 참고),
+  // opt.invert: 획을 흰색으로, 테두리를 검은색으로(어두운 배경용), opt.title: {alpha, w, h, x, y} 제목 글자의 알파(0~1),
+  // opt.glyph(글자열, 글자 크기 화소): 새로 쓸 가사를 그린 {alpha, w, h}(위 끝이 글자 칸의 위 끝)
+  function render(model, pl, index, opt) {
+    opt = opt || {};
+    const { g0, text, W, black, white, em } = model;
+    const s = pl.scales[index] || pl.scale, span = Math.max(1, white - black), hide = opt.chords ? model.mark : text;
+    const A = new Float32Array(OUT_W * OUT_H);
+    const dark = (x, y) => {
+      const i = y * W + x;
+      if (hide && hide[i]) return 0;
+      const v = (white - g0[i]) / span;
+      return v < 0 ? 0 : v > 1 ? 1 : v;
+    };
+    const lines = pl.slides[index] || [];
+    const put = (ox, oy, d) => {
+      if (ox < 0 || ox >= OUT_W || oy < 0 || oy >= OUT_H) return;
+      // 흐린 가장자리를 세운다
+      let a = (d - 0.22) / 0.42; a = a < 0 ? 0 : a > 1 ? 1 : a;
+      const o = oy * OUT_W + ox;
+      if (a > A[o]) A[o] = a;
+    };
+    const stamp = (t, x, y) => {
+      for (let j = 0; j < t.h; j++) for (let i = 0; i < t.w; i++) {
+        const ox = x + i, oy = y + j;
+        if (ox < 0 || ox >= OUT_W || oy < 0 || oy >= OUT_H) continue;
+        const a = t.alpha[j * t.w + i], o = oy * OUT_W + ox;
+        if (a > A[o]) A[o] = a;
+      }
+    };
+    const spots = place(pl, index, opt.moves);
+    lines.forEach((ln, li) => {
+      const dw = spots[li].w, cols = ln.cols, last = cols.length - 1, bx = ln.bx, bs = ln.bs, segs = ln.segs;
+      const dx0 = spots[li].x, top = spots[li].y, sh = Math.round((ln.up + ln.dn) * s);
+      // 바탕 열 c의, 오선 맨 윗줄에서 ry만큼 내려간 자리의 짙기. 닫는 세로줄은 오선 높이만큼만 긋는다
+      const val = (c, ry) => {
+        const g = segs[bs[c]], yy = g.top + ry;
+        if (bx[c] < 0) return ry >= -1 && ry <= g.sh + 1 ? 1 : 0;
+        return yy < g.ya || yy > g.yb ? 0 : dark(bx[c], yy);
+      };
+      for (let j = 0; j < sh; j++) {
+        const fy = (j + 0.5) / s - 0.5 - ln.up, ra = Math.floor(fy), ty = fy - ra;
+        for (let i = 0; i < dw; i++) {
+          const fu = (i + 0.5) / s - 0.5, ua = Math.max(0, Math.min(last, Math.floor(fu))), ub = Math.min(last, ua + 1), tx = Math.max(0, Math.min(1, fu - ua));
+          const ca = cols[ua], cb = cols[ub];
+          put(dx0 + i, top + j, (val(ca, ra) * (1 - tx) + val(cb, ra) * tx) * (1 - ty) + (val(ca, ra + 1) * (1 - tx) + val(cb, ra + 1) * tx) * ty);
+        }
+      }
+      const ltop = top + sh + Math.round(ln.lead * s);
+      if (ln.tokens && ln.tokens.length) {
+        // 새로 쓴 가사: 글자마다 제 자리 가운데에 놓는다
+        const px = Math.max(8, Math.round(ln.f * em * s));
+        if (opt.glyph) for (const c of ln.clusters) {
+          const t = opt.glyph(c.s, px);
+          if (t) stamp(t, Math.round(dx0 + (c.U + 0.5) * s - t.w / 2), ltop);
+        }
+      } else if (ln.lyr) {
+        // 원본 가사 그림: 덩이마다 제 가운데를 지키며 키운다
+        const k = s * ln.f, lh = Math.round((ln.lyr[1] - ln.lyr[0] + 1) * k);
+        for (const c of ln.clusters) {
+          const cx = dx0 + (c.U + 0.5) * s, w = Math.round(c.w * k), left = Math.round(cx - w / 2);
+          for (let j = 0; j < lh; j++) {
+            const fy = ln.lyr[0] + (j + 0.5) / k - 0.5, ya = Math.max(ln.lyr[0], Math.min(ln.lyr[1], Math.floor(fy))), yb = Math.min(ln.lyr[1], ya + 1), ty = Math.max(0, Math.min(1, fy - ya));
+            for (let i = 0; i < w; i++) {
+              const fx = c.a + (i + 0.5) / k - 0.5, xa = Math.max(c.a, Math.min(c.b, Math.floor(fx))), xb = Math.min(c.b, xa + 1), tx = Math.max(0, Math.min(1, fx - xa));
+              put(left + i, ltop + j, (dark(xa, ya) * (1 - tx) + dark(xb, ya) * tx) * (1 - ty) + (dark(xa, yb) * (1 - tx) + dark(xb, yb) * tx) * ty);
+            }
+          }
+        }
+      }
+    });
+    if (opt.title) stamp(opt.title, opt.title.x, opt.title.y);
+    const out = new Uint8ClampedArray(OUT_W * OUT_H * 4);
+    const r = opt.outline == null ? 4 : opt.outline, ink = opt.invert ? 255 : 0, edge = 255 - ink;
+    let dist = null;
+    if (r > 0) {
+      const mask = new Uint8Array(OUT_W * OUT_H);
+      for (let i = 0; i < mask.length; i++) mask[i] = A[i] > 0.5 ? 1 : 0;
+      dist = distanceTo(mask, OUT_W, OUT_H);
+    }
+    for (let i = 0; i < A.length; i++) {
+      const a = A[i];
+      let o = 0;
+      if (dist) { o = r + 0.5 - dist[i]; o = o < 0 ? 0 : o > 1 ? 1 : o; }
+      const na = a + o * (1 - a);
+      if (na <= 0) continue;
+      const c = (ink * a + edge * o * (1 - a)) / na;
+      out[i * 4] = c; out[i * 4 + 1] = c; out[i * 4 + 2] = c; out[i * 4 + 3] = na * 255;
+    }
+    return out;
+  }
+
+  const SheetCut = { OUT_W, OUT_H, CONTENT_TOP, read, plan, planScript, tracksOf, locate, place, render, parseLyrics, draft, repage, autoRepeats };
+  if (typeof module !== 'undefined' && module.exports) module.exports = SheetCut;
+  else root.SheetCut = SheetCut;
+})(typeof self !== 'undefined' ? self : this);

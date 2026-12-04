@@ -138,13 +138,14 @@
     const nParts = +Object.entries(sizes).sort((a, b) => b[1] - a[1])[0][0];
 
     /* --- 붙임줄 판정: 두 머리 사이에서 머리 바로 아래(또는 위)로 이어지는 얇은 호를 따라간다 --- */
-    function arcCover(st, y, xa, xb, barXs, side, minBow) {
+    function arcCover(st, y, xa, xb, barXs, side, minBow, skipSide) {
       if (minBow == null) minBow = 0.4;
       xa = Math.round(xa); xb = Math.round(xb);
       if (xb - xa < 3) return 0;
       let bestCov = 0;
       const k0 = Math.round(0.2 * SP), k1 = Math.round(2.2 * SP);
       for (const sgn of side ? [side] : [1, -1]) {
+        if (sgn === skipSide) continue;
         // 열마다 얇은 토막(호 후보)들을 모은다
         const xs = [];
         const cand = [];
@@ -216,7 +217,8 @@
     let fifthsVotes = {};
     const timeInfo = [];
     for (const sys of systems) {
-      if (sys.length !== nParts) { warnings.push('단마다 오선 수가 달라 일부를 건너뜀'); continue; }
+      if (sys.length > nParts) { warnings.push('단마다 오선 수가 달라 일부를 건너뜀'); continue; }
+      const from = parts[0].bars.length;
       // 마디줄 자리: 오선들의 마디줄을 x로 묶기
       const all = [];
       sys.forEach((r, k) => r.barlines.forEach(b => all.push({ b, k })));
@@ -262,9 +264,21 @@
             repStart: !!(c.left && c.left.repStart), repEnd: !!(c.right && c.right.repEnd),
             final: !!(c.right && c.right.thick && !c.right.repEnd && !c.right.repStart),
             sysBreak: i === 0, barXs: bnd.map(b => [b.xa, b.xb]),
+            x0: lx, x1: c.right ? c.right.x : r.S.st.xR,
           });
         });
       });
+      // 오선이 적은 단(윗성부만 나오는 전주 같은 곳): 오선은 위 성부부터 차지하고, 줄이 없는 성부는 마디마다 온쉼표로 채운다
+      for (let k = sys.length; k < nParts; k++) {
+        for (const b of parts[0].bars.slice(from)) {
+          const xm = (b.x0 + b.x1) / 2, st = b.staff.S.st;
+          parts[k].bars.push({
+            voltaStart: b.voltaStart, staff: b.staff, absent: true,
+            events: [{ type: 'rest', x: xm, x0: xm - HP, x1: xm + HP, y: (st.top + st.bottom) / 2, kind: 'whole', far: false, base: 4, dots: 0 }],
+            repStart: b.repStart, repEnd: b.repEnd, final: b.final, sysBreak: b.sysBreak, barXs: b.barXs, x0: b.x0, x1: b.x1,
+          });
+        }
+      }
     }
 
     // 도돌이 괄호 번호: 첫 괄호는 1(도돌이 끝까지), 그 바로 뒤 괄호는 2
@@ -370,7 +384,10 @@
             // 가까운 두 음 사이의 붙임줄은 머리 바로 밑에서 밑으로 이어진다: 머리 아래까지 본다
             const near = sameStaff && b.x - a.x < 4 * SP;
             const M = near ? 0.1 * SP : 0.7 * HP;
-            if (sameStaff) cov = arcCover(bar.staff.st, (a.y + b.y) / 2, a.x + M, b.x - M, bar.barXs, part.side || 0, near ? 0.12 * SP : 0.4);
+            // 꼬리가 달린 음의 기둥 쪽에는 꼬리가 휘어 내려와 호처럼 보인다. 붙임줄은 그 반대쪽에 그린다.
+            // (기둥 방향이 서로 다르면 붙임줄이 어느 쪽에도 올 수 있으므로 양쪽을 다 본다. 두 성부가 한 오선을 쓰면 쪽이 이미 정해져 있다.)
+            const flagSide = prevEv.flags && !prevEv.beamed && prevEv.dir && prevEv.dir === e.dir ? -prevEv.dir : 0;
+            if (sameStaff) cov = arcCover(bar.staff.st, (a.y + b.y) / 2, a.x + M, b.x - M, bar.barXs, part.side || 0, near ? 0.12 * SP : 0.4, near && !part.side ? flagSide : 0);
             else {
               const st1 = prevBar.staff.st, st2 = bar.staff.st;
               const c1 = arcCover(st1, a.y, a.x + M, Math.min(st1.xR - 2, a.x + 3.5 * SP), prevBar.barXs, part.side || 0);
@@ -728,12 +745,13 @@
     const outParts = parts.map(part => ({
       clef: part.clef || 'G',
       bars: part.bars.map(bar => ({
-        repStart: bar.repStart, repEnd: bar.repEnd, final: bar.final, ending: bar.ending || 0, sum: bar.sum, fixed: bar.fixed || null, sysBreak: !!bar.sysBreak,
+        repStart: bar.repStart, repEnd: bar.repEnd, final: bar.final, ending: bar.ending || 0, sum: bar.sum, fixed: bar.fixed || null, sysBreak: !!bar.sysBreak, absent: !!bar.absent,
         ok: Math.abs(bar.sum - L) < 1e-6,
         ev: bar.events.map(e => Object.assign(e.type === 'rest' ? { rest: true, d: e.d }
           : e.heads.length > 1 ? { chord: e.heads.map(h => ({ s: h.step, alt: h.alt })).sort((a, b) => a.s - b.s), d: e.d, tie: !!e.tie }
             : { s: e.heads[0].step, alt: e.heads[0].alt, d: e.d, tie: !!e.tie }, e.fixed ? { fixed: e.fixed } : null)),
         _events: bar.events,
+        _at: bar.staff && bar.staff.S ? { x0: bar.x0, x1: bar.x1, top: bar.staff.S.st.top, bottom: bar.staff.S.st.bottom, xStart: bar.staff.S.xStart, xR: bar.staff.S.st.xR } : null,
       })),
     }));
     return { spacing: A.P.sp0, meter, fifths, parts: outParts, warnings, _A: A };
