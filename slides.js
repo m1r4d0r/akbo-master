@@ -9,7 +9,7 @@
   // pins: 사람이 잡아 준 구간(줄 이름표 → { from, to }), sel: 고른 줄의 이름표, pick: 구간을 잡는 중에 먼저 누른 글자 자리,
   // cap: 쪽이 많아 뒤쪽을 읽지 않았을 때 그 알림,
   // staff: 오선 크기(1이 가장 큰 것, 가사 글자의 크기는 따라 줄지 않는다), shift: 줄 전체를 위아래로 옮긴 만큼(1080 높이에서의 화소, 아래가 +)
-  const st = { model: null, lines: 2, lyric: 1.6, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '' };
+  const st = { reading: null, model: null, lines: 2, lyric: 1.6, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '' };
   const say = t => { $('msg').textContent = t || ''; };
   const HINT = '가사 칸의 한 줄이 악보 한 줄, 빈 줄이 장을 바꾸는 자리입니다. 줄을 고르면 원본에 그 구간이 보입니다.';
   const hint = () => st.cap + HINT;
@@ -45,9 +45,10 @@
     if (R.error) { say(R.error); return; }
     const model = SheetCut.read(R._A, OMR, R);
     if (!model.bars.length) { say('마디를 찾지 못했습니다.'); return; }
-    // 다른 악보를 열면 앞 악보의 제목은 지운다
+    // 다른 악보를 열면 앞 악보의 제목과 가사는 지운다. 악보를 열기 전에 가사 칸에 붙여 넣은 가사는 그대로 둔다(그 가사대로 장을 만든다)
     if (st.model) { st.title = ''; $('titleIn').value = ''; }
-    st.model = model; st.cap = cap; st.text = ''; st.pins = {}; st.moves = {}; st.sel = null; st.pick = null; $('lyricIn').value = '';
+    const keep = st.model ? '' : st.text;
+    st.model = model; st.cap = cap; st.text = keep; st.pins = {}; st.moves = {}; st.sel = null; st.pick = null; $('lyricIn').value = keep;
     drawPage();
     $('empty').hidden = true; $('stage').hidden = false;
     replan();
@@ -59,13 +60,19 @@
   // 가사 읽기: 다 읽으면 대본의 초안을 짜서 가사 칸에 적는다. 읽지 못하면 원본 가사 그림 그대로 장을 만든다
   async function readLyrics(model) {
     if (!self.SheetLyrics || !model.systems.some(s => s.blobs.some(row => row.some(b => !b.dash)))) return;
-    say('가사를 읽는 중입니다.');
+    // 붙여 넣은 가사가 있어도 읽는다: 대본의 줄이 악보 어디에 있는지 찾는 데 읽은 글자를 쓴다
+    const own = () => (st.text.trim() ? ' 붙여 넣은 가사의 자리를 찾는 데 씁니다.' : '');
+    say('악보의 가사를 읽는 중입니다.' + own());
+    // 다 읽기 전에는 대본의 줄을 찾지 않는다(읽은 글자 없이 찾으면 모든 줄을 '못 찾음'으로 알리게 된다)
+    st.reading = model;
     try {
-      await SheetLyrics.read(model, (i, n) => { if (model === st.model) say(`가사를 읽는 중입니다. ${i}/${n}`); });
+      await SheetLyrics.read(model, (i, n) => { if (model === st.model) say(`악보의 가사를 읽는 중입니다. ${i}/${n}${own()}`); });
     } catch (e) {
+      if (st.reading === model) { st.reading = null; replan(); }
       if (model === st.model) say('가사를 읽지 못했습니다. 읽은 글자가 없으면 가사의 줄을 악보에서 찾을 수 없습니다.');
       return;
     }
+    if (st.reading === model) st.reading = null;
     if (model !== st.model) return;
     // 제목 칸이 비어 있으면 악보 위쪽의 제목을 읽어 넣는다(못 읽으면 비워 둔다)
     if (!st.title.trim()) {
@@ -305,7 +312,7 @@
   // 가사 글이 있으면 그 글을 대본으로 짜고, 없으면 원본 가사 그림 그대로 가로에 맞춰 나눈다
   function replan() {
     if (!st.model) return;
-    if (st.text.trim()) st.plan = SheetCut.planScript(st.model, { text: st.text, lines: st.lines, lyric: st.lyric, staff: st.staff, chords: st.chords, measure, pins: st.pins });
+    if (st.text.trim() && !st.reading) st.plan = SheetCut.planScript(st.model, { text: st.text, lines: st.lines, lyric: st.lyric, staff: st.staff, chords: st.chords, measure, pins: st.pins });
     else { const keep = sung(st.model); st.plan = SheetCut.plan(st.model, { lines: st.lines, lyric: st.lyric, staff: st.staff, chords: st.chords, keep, repeats: SheetCut.autoRepeats(st.model, keep) }); }
     st.plan.shift = st.shift; st.plan.titled = !!st.title.trim();
     if (st.sel && !chosen()) { st.sel = null; st.pick = null; }

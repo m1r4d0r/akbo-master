@@ -35,7 +35,7 @@
 
 <main class="work">
   <section class="sheet" aria-label="원본 악보">
-    <p id="empty" class="empty">악보 그림이나 PDF를 여기에 놓거나 붙여 넣으세요.</p>
+    <p id="empty" class="empty">악보 그림이나 PDF를 여기에 놓거나 붙여 넣으세요.<br>가사가 있으면 먼저 가사 칸에 붙여 넣어 두세요. 그 가사대로 장을 만듭니다. 비워 두면 악보에서 읽어 초안을 적습니다.</p>
     <div id="stage" class="stage" hidden>
       <canvas id="page"></canvas>
       <div id="marks" class="marks"></div>
@@ -43,7 +43,7 @@
   </section>
   <section class="lyric" aria-label="가사 대본">
     <div id="gut" class="gut" aria-hidden="true"></div>
-    <textarea id="lyricIn" class="lyric-in" wrap="off" placeholder="가사를 부르는 차례대로 적습니다. 한 줄이 악보 한 줄, 빈 줄이 장을 바꾸는 자리입니다." aria-label="가사 대본" autocomplete="off" spellcheck="false"></textarea>
+    <textarea id="lyricIn" class="lyric-in" wrap="off" placeholder="가사가 있으면 붙여 넣으세요(악보를 열기 전에도 됩니다). 비워 두면 악보에서 읽어 초안을 적습니다. 부르는 차례대로, 한 줄이 악보 한 줄, 빈 줄이 장을 바꾸는 자리입니다." aria-label="가사 대본" autocomplete="off" spellcheck="false"></textarea>
   </section>
   <section id="out" class="out" aria-label="화면 장"></section>
 </main>

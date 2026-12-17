@@ -169,6 +169,8 @@
         if (next && next.st.top - c[1] <= 2 * SP) break;                // 다음 단의 오선 바로 위(코드 이름, 묶음표 숫자)
         if (!rows.length && c[1] - c[0] + 1 < Math.max(1.2 * SP, 0.7 * rowGuess)) continue;   // 가사 줄이 되기에는 낮은 것(조각, 'Fine' 같은 작은 글)
         if (c[0] - end > (rows.length ? 2.2 : 6) * SP) break;
+        // 첫 가사 줄보다 훨씬 낮은 줄은 다음 절이 아니라 작은 글이다(맨 밑의 저작권 글, 덧붙인 풀이)
+        if (rows.length && c[1] - c[0] + 1 < 0.6 * (rows[0][1] - rows[0][0] + 1)) break;
         rows.push(c.slice()); end = c[1];
       }
       if (next && rows.length) {
@@ -308,16 +310,35 @@
               t0 = Math.min(t0, d[0]); t1 = Math.max(t1, d[0]); b0 = Math.min(b0, d[1]); b1 = Math.max(b1, d[1]); end = q;
             }
             const mid = (t0 + b1) / 2 - r[0];
-            if (end - x + 1 >= low && mid >= 0.36 * tall && mid <= 0.6 * tall) dashes.push([x, end]);
+            // 반 길이 토막도 씨앗으로 둔다(조금 기운 붙임표는 고른 정도가 끊겨 두 토막이 된다). 아래에서 이어 붙인 뒤 길이를 다시 잰다
+            if (end - x + 1 >= 0.5 * low && mid >= 0.36 * tall && mid <= 0.6 * tall) dashes.push([x, end]);
             x = end;
           }
+          // 흐린 작은 그림의 붙임표는 두께가 고르지 않아(가운데가 잘록하거나 끝이 가늘다) 위에서 한 토막만 잡힌다.
+          // 잡은 토막 양옆으로, 붙임표만큼 얇고 그 높이 띠 안에 든 열을 이어 붙인다. 그보다 두꺼운 열(글자의 획, ㅏ의 짧은 가로획)에서 멈춘다
+          dashes.forEach((d, k) => {
+            let t0 = Infinity, b1 = -1;
+            const hs = [];
+            for (let x = d[0]; x <= d[1]; x++) { const c = cols[x - s.xL]; t0 = Math.min(t0, c[0]); b1 = Math.max(b1, c[1]); hs.push(c[1] - c[0] + 1); }
+            hs.sort((p, q) => p - q);
+            const thick = hs[hs.length >> 1] + 1;
+            const fits = x => { const c = cols[x - s.xL]; return !!c && c[1] - c[0] + 1 <= thick && c[0] >= t0 - flat && c[1] <= b1 + flat; };
+            const lo = k ? dashes[k - 1][1] + 1 : j.a, hi = k + 1 < dashes.length ? dashes[k + 1][0] - 1 : j.b;
+            while (d[0] - 1 >= lo && fits(d[0] - 1)) d[0]--;
+            while (d[1] + 1 <= hi && fits(d[1] + 1)) d[1]++;
+          });
+          for (let k = dashes.length - 1; k > 0; k--) if (dashes[k][0] <= dashes[k - 1][1] + 1) { dashes[k - 1][1] = Math.max(dashes[k - 1][1], dashes[k][1]); dashes.splice(k, 1); }
+          for (let k = dashes.length - 1; k >= 0; k--) if (dashes[k][1] - dashes[k][0] + 1 < low) dashes.splice(k, 1);
           // 붙임표 바로 뒤에 글자 하나가 못 되는 좁은 조각이 틈 없이 붙어 있으면 붙임표가 아니라 글자의 획이다
-          // (나·니에서 ㄴ의 바닥 획 뒤에 세로 모음이 붙은 꼴). 그런 것은 떼어 내지 않는다
+          // (나·니에서 ㄴ의 바닥 획 뒤에 세로 모음이 붙은 꼴). 그런 것은 떼어 내지 않는다. 다만 획이 되기에 낮은 조각(붙임표의 가는 끝)은 붙임표에 넣는다
           for (let k = dashes.length - 1; k >= 0; k--) {
             const stop = k + 1 < dashes.length ? dashes[k + 1][0] - 1 : j.b, from = dashes[k][1] + 1;
             let to = stop;
             while (to >= from && !cols[to - s.xL]) to--;
-            if (from <= to && cols[from - s.xL] && to - from + 1 < 0.5 * rowH) dashes.splice(k, 1);
+            if (!(from <= to && cols[from - s.xL] && to - from + 1 < 0.5 * rowH)) continue;
+            let y0 = Infinity, y1 = -1;
+            for (let x = from; x <= to; x++) { const c = cols[x - s.xL]; if (c) { y0 = Math.min(y0, c[0]); y1 = Math.max(y1, c[1]); } }
+            if (y1 - y0 + 1 >= 0.3 * tall) dashes.splice(k, 1); else dashes[k][1] = to;
           }
           const whole = dashes.length === 1 && dashes[0][0] === j.a && dashes[0][1] === j.b;
           let a = j.a;

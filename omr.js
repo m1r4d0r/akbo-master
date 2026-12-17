@@ -262,26 +262,53 @@
     // 가로줄 후보: 문턱을 넘는 행 묶음에서 봉우리의 절반 이상인 행만 남긴다
     const linesIn = (thr, ya, yb) => {
       const out = [];
+      // 봉우리 pk 둘레에서 lvl 이상인 행들(묶음 [y,y1] 안)
+      const bandAt = (pk, y, y1, lvl) => {
+        let a = pk, b = pk;
+        while (a - 1 >= y && rowLong[a - 1] >= lvl) a--;
+        while (b + 1 <= y1 && rowLong[b + 1] >= lvl) b++;
+        return [a, b];
+      };
+      const push = (a, b, pk, base) => {
+        let num = 0, den = 0, x0 = W, x1 = -1;
+        for (let k = a; k <= b; k++) {
+          const v = rowLong[k] - base;
+          num += k * v; den += v;
+          if (rowMin[k] < x0) x0 = rowMin[k];
+          if (rowMax[k] > x1) x1 = rowMax[k];
+        }
+        out.push({ y: num / den, t: b - a + 1, x0, x1, w: rowLong[pk] });
+      };
       for (let y = ya; y <= yb; y++) {
         if (rowLong[y] < thr) continue;
         let y1 = y;
         while (y1 + 1 <= yb && rowLong[y1 + 1] >= thr) y1++;
         let pk = y;
         for (let k = y; k <= y1; k++) if (rowLong[k] > rowLong[pk]) pk = k;
-        let a = pk, b = pk;
-        while (a - 1 >= y && rowLong[a - 1] >= 0.5 * rowLong[pk]) a--;
-        while (b + 1 <= y1 && rowLong[b + 1] >= 0.5 * rowLong[pk]) b++;
-        if (b - a + 1 <= 0.5 * SP) {
-          let num = 0, den = 0, x0 = W, x1 = -1;
-          for (let k = a; k <= b; k++) {
-            num += k * rowLong[k]; den += rowLong[k];
-            if (rowMin[k] < x0) x0 = rowMin[k];
-            if (rowMax[k] > x1) x1 = rowMax[k];
+        const [a, b] = bandAt(pk, y, y1, 0.5 * rowLong[pk]), taken = [[a, b]];
+        if (b - a + 1 <= 0.5 * SP) push(a, b, pk, 0);
+        // 오선 사이가 빔·음표 머리로 빽빽하면 두 줄 이상이 문턱 위로 이어져 한 묶음이 된다.
+        // 묶음이 길면 둘레보다 뚜렷이 솟은 봉우리를 더 찾아 줄로 센다(가장 높은 봉우리 하나만 세면 줄 하나를 잃고 오선 전체를 놓친다)
+        if (y1 - y + 1 > SP) {
+          const r = Math.ceil(0.6 * SP);
+          for (let k = y; k <= y1; k++) {
+            const v = rowLong[k];
+            if (v < thr || (k > y && rowLong[k - 1] > v) || (k < y1 && rowLong[k + 1] > v)) continue;
+            if (taken.some(([p, q]) => k >= p - 1 && k <= q + 1)) continue;
+            let lo = Infinity, hi = Infinity;
+            for (let q = Math.max(0, k - r); q < k; q++) lo = Math.min(lo, rowLong[q]);
+            for (let q = k + 1; q <= Math.min(H - 1, k + r); q++) hi = Math.min(hi, rowLong[q]);
+            const base = Math.max(lo, hi);
+            if (v - base < 0.3 * v) continue;
+            const [a2, b2] = bandAt(k, y, y1, base + 0.7 * (v - base));
+            taken.push([a2, b2]);
+            if (b2 - a2 + 1 <= 0.5 * SP) push(a2, b2, k, base);
+            k = b2;
           }
-          out.push({ y: num / den, t: b - a + 1, x0, x1, w: rowLong[pk] });
         }
         y = y1;
       }
+      out.sort((p, q) => p.y - q.y);
       return out;
     };
     // 간격이 고른 줄 다섯(사이에 낀 다른 가로선은 건너뛴다)
