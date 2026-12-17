@@ -100,6 +100,31 @@
         }
         return k;
       };
+      // 음표 쪽 덩어리라도 아래로 내린 기둥의 끝보다 한참 아래까지 늘어진 잉크는, 기둥이나 깃발 끝에 닿은 가사 글자다.
+      // 그 덩어리의 기둥 끝 조금 아래(tailOf)부터는 글자로 센다. 그런 덩어리가 아니면 Infinity
+      const tails = new Map();
+      const tailOf = id => {
+        let t = tails.get(id);
+        if (t === undefined) {
+          const c = cc.comps[id];
+          t = Infinity;
+          if (c.y0 <= bottom + 0.2 * SP && c.y1 > bottom + 2 * SP) {
+            let e = -1;
+            // 아래로 내린 기둥만 본다(머리가 기둥 위쪽 끝에 있는 것). 위로 올린 기둥의 낮은 음표는 머리와 붙임줄이 가사 줄까지 내려와도 음표다
+            for (const m of S.stems || []) if (m.v.x >= c.x0 - 2 && m.v.x <= c.x1 + 2 && m.v.y0 <= c.y1 && m.v.y1 >= c.y0 && m.heads.length && m.heads.every(hd => hd.y < m.v.y1 - SP)) e = Math.max(e, m.v.y1);
+            // 기둥 끝 아래의 잉크가 글자만 해야 한다(너비 한 칸·높이 두 칸 남짓 넘게). 기둥이나 깃발의 끝 토막은 그대로 음표 쪽이다
+            const cut = Math.ceil(e + 0.4 * SP);
+            // 이음목(기둥 끝에서 글자 머리로 넘어가는 줄)은 가늘다. 빔이나 깃발 끝이 넓게 걸친 것은 글자가 아니다
+            if (e >= 0 && c.y1 - cut >= 2.2 * SP) {
+              let xa = Infinity, xb = -1, neck = 0;
+              for (let y = cut; y <= c.y1; y++) for (let x = c.x0; x <= c.x1; x++) if (cc.lab[y * W + x] === id) { if (x < xa) xa = x; if (x > xb) xb = x; if (y < cut + 2) neck++; }
+              if (xb - xa + 1 >= SP && neck <= SP) t = cut - 1;
+            }
+          }
+          tails.set(id, t);
+        }
+        return t;
+      };
       // 줄마다 글자 잉크가 있는 칸 수(가로를 4칸 폭으로 나눈 칸)
       const win = 4 * SP, wide = new Uint8Array(dnLimit - bottom + 1), seen = new Uint8Array(Math.ceil((x1 - x0 + 1) / win)), arcs = new Set();
       for (let y = bottom; y <= dnLimit; y++) {
@@ -109,12 +134,12 @@
           const id = cc.lab[o + x];
           if (!id) continue;
           const k = kindOf(id);
-          if (k === 1) { const b = Math.floor((x - x0) / win); if (!seen[b]) { seen[b] = 1; wide[y - bottom]++; } }
+          if (k === 1 || (k === 0 && y > tailOf(id))) { const b = Math.floor((x - x0) / win); if (!seen[b]) { seen[b] = 1; wide[y - bottom]++; } }
           else if (k === 0) note[o + x] = 1; else arcs.add(id);
         }
       }
       const any = clusters(rowsWithInk(bin, W, bottom, dnLimit, x0, x1), bottom, minGap);
-      return { S, st, top, bottom, x0, x1, dnLimit, wide, arcs, any, kindOf, found: clusters(wide, bottom, minGap) };
+      return { S, st, top, bottom, x0, x1, dnLimit, wide, arcs, any, kindOf, tailOf, found: clusters(wide, bottom, minGap) };
     });
     // 가사 한 줄의 높이(어림): 글자 줄답게 생긴 묶음 높이의 가운데 값
     const tall = [];
@@ -126,7 +151,7 @@
     // 멀리 떨어진 줄(다음 단의 코드 이름, 쪽 아래 글)은 가사가 아니다
     const systems = lower.map((q, i) => {
       const { S, st, top, bottom, x0, x1, dnLimit, wide } = q, next = per[i + 1];
-      const letters = y => { const o = y * W; for (let x = x0; x <= x1; x++) { const id = cc.lab[o + x]; if (id && !note[o + x] && q.kindOf(id) === 1) return true; } return false; };
+      const letters = y => { const o = y * W; for (let x = x0; x <= x1; x++) { const id = cc.lab[o + x]; if (id && !note[o + x] && (q.kindOf(id) === 1 || (q.kindOf(id) === 0 && y > q.tailOf(id)))) return true; } return false; };
       // 두 줄이 옆에 적힌 글(가사 줄 사이 높이의 지시문) 때문에 한 묶음이 됐으면, 가운데쯤에서 글자가 드문 줄들을 찾아 가른다.
       // 그 줄들의 한가운데를 가로지르는 덩어리는 가사가 아니므로 지운다
       const found = [];
@@ -1739,29 +1764,28 @@
 
   /* ---------- 8. 장 그리기 ---------- */
 
-  // 1차원 거리 변환(제곱 거리, Felzenszwalb)
-  function edt1d(f, n, d, v, z) {
-    let k = 0; v[0] = 0; z[0] = -1e20; z[1] = 1e20;
-    for (let q = 1; q < n; q++) {
-      let s;
-      for (;;) { const p = v[k]; s = ((f[q] + q * q) - (f[p] + p * p)) / (2 * q - 2 * p); if (s <= z[k] && k > 0) k--; else break; }
-      k++; v[k] = q; z[k] = s; z[k + 1] = 1e20;
-    }
-    k = 0;
-    for (let q = 0; q < n; q++) { while (z[k + 1] < q) k++; const p = v[k]; d[q] = (q - p) * (q - p) + f[p]; }
-  }
-  function distanceTo(mask, w, h) {
-    const INF = 1e12, out = new Float32Array(w * h), n = Math.max(w, h);
-    const f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
+  // 잉크까지의 거리(화소)를 R 안쪽에서만 잰다. 더 먼 곳은 R+1로 둔다(테두리는 r+0.5 안쪽만 쓰므로 그 밖은 셀 필요가 없다).
+  // 세로로 가장 가까운 잉크(R에서 자름)를 먼저 구하고, 가로로 R 안의 열들에서 dx²+dy²의 가장 작은 값을 고른다. R 안에서는 정확한 유클리드 거리다
+  function distanceWithin(mask, w, h, R) {
+    const far = R + 1, col = new Uint8Array(w * h), out = new Float32Array(w * h).fill(far);
     for (let x = 0; x < w; x++) {
-      for (let y = 0; y < h; y++) f[y] = mask[y * w + x] ? 0 : INF;
-      edt1d(f, h, d, v, z);
-      for (let y = 0; y < h; y++) out[y * w + x] = d[y];
+      let last = -far;
+      for (let y = 0; y < h; y++) { const i = y * w + x; if (mask[i]) last = y; const d = y - last; col[i] = d > R ? far : d; }
+      last = h + far;
+      for (let y = h - 1; y >= 0; y--) { const i = y * w + x; if (mask[i]) last = y; const d = last - y; if (d < col[i]) col[i] = d; }
     }
+    const big = far * far;
     for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) f[x] = out[y * w + x];
-      edt1d(f, w, d, v, z);
-      for (let x = 0; x < w; x++) out[y * w + x] = Math.sqrt(d[x]);
+      const o = y * w;
+      let any = false;
+      for (let x = 0; x < w; x++) if (col[o + x] <= R) { any = true; break; }
+      if (!any) continue;
+      for (let x = 0; x < w; x++) {
+        let best = big;
+        const a = x - R < 0 ? 0 : x - R, b = x + R >= w ? w - 1 : x + R;
+        for (let q = a; q <= b; q++) { const dy = col[o + q]; if (dy <= R) { const dx = q - x, v = dx * dx + dy * dy; if (v < best) best = v; } }
+        if (best < big) out[o + x] = Math.sqrt(best);
+      }
     }
     return out;
   }
@@ -1845,18 +1869,23 @@
           G[r * gw + u] = bx[c] < 0 ? (ry >= 0 && ry <= g.sh ? 1 : 0) : yy < g.ya || yy > g.yb ? 0 : dark(bx[c], yy, true);
         }
       }
-      const at = (u, r) => G[(r < 0 ? 0 : r >= gh ? gh - 1 : r) * gw + (u < 0 ? 0 : u > last ? last : u)];
+      // 곡선 보간을 가로 먼저(바탕 그림의 줄마다), 그다음 세로로 나눠 한다. 더하는 차례가 같아 값은 한꺼번에 할 때와 똑같고, 셈은 훨씬 적다.
+      // 가장자리 밖은 가장 가까운 열·줄의 값을 쓴다
+      const U = new Int32Array(4 * dw), WX = new Float64Array(4 * dw);
+      for (let i = 0; i < dw; i++) {
+        const fu = (i + 0.5) / s - 0.5, ua = Math.floor(fu), w = curve(fu - ua);
+        for (let k = 0; k < 4; k++) { const u = ua - 1 + k; U[4 * i + k] = u < 0 ? 0 : u > last ? last : u; WX[4 * i + k] = w[k]; }
+      }
+      const across = new Float64Array(gh * dw);
+      for (let r = 0; r < gh; r++) {
+        const o = r * gw, h = r * dw;
+        for (let i = 0; i < dw; i++) { const q = 4 * i; across[h + i] = WX[q] * G[o + U[q]] + WX[q + 1] * G[o + U[q + 1]] + WX[q + 2] * G[o + U[q + 2]] + WX[q + 3] * G[o + U[q + 3]]; }
+      }
+      const rowAt = r => (r < 0 ? 0 : r >= gh ? gh - 1 : r) * dw;
       for (let j = 0; j < sh; j++) {
         const fy = (j + 0.5) / s - 0.5, ra = Math.floor(fy), wy = curve(fy - ra);
-        for (let i = 0; i < dw; i++) {
-          const fu = (i + 0.5) / s - 0.5, ua = Math.floor(fu), wx = curve(fu - ua);
-          let d = 0;
-          for (let q = 0; q < 4; q++) {
-            const r = ra - 1 + q;
-            d += wy[q] * (wx[0] * at(ua - 1, r) + wx[1] * at(ua, r) + wx[2] * at(ua + 1, r) + wx[3] * at(ua + 2, r));
-          }
-          put(dx0 + i, top + j, d);
-        }
+        const r0 = rowAt(ra - 1), r1 = rowAt(ra), r2 = rowAt(ra + 1), r3 = rowAt(ra + 2);
+        for (let i = 0; i < dw; i++) put(dx0 + i, top + j, wy[0] * across[r0 + i] + wy[1] * across[r1 + i] + wy[2] * across[r2 + i] + wy[3] * across[r3 + i]);
       }
       // 오선: 줄마다 같은 굵기로 새로 긋는다. 자리는 줄에서 가장 넓은 구간의 단을 따른다
       let main = null;
@@ -1901,7 +1930,7 @@
     if (r > 0) {
       const mask = new Uint8Array(OUT_W * OUT_H);
       for (let i = 0; i < mask.length; i++) mask[i] = A[i] > 0.5 ? 1 : 0;
-      dist = distanceTo(mask, OUT_W, OUT_H);
+      dist = distanceWithin(mask, OUT_W, OUT_H, Math.ceil(r + 0.5));
     }
     for (let i = 0; i < A.length; i++) {
       const a = A[i];
