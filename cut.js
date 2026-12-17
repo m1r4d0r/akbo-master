@@ -1044,7 +1044,8 @@
     // 머리나 임시표가 있는 열은 흐린 그림에서 이웃 열과 똑같이 생겼어도 겹치면 옆으로 퍼져 보이므로 뺀다:
     // 읽어 낸 머리 가까이의 열, 그리고 세로로 길게 이어진 획이 있는 열
     const TALL = 0.72 * SP, NEAR = 0.6 * SP;
-    const alike = i => {
+    // loose: 왼쪽 열과 똑같지 않아도 된다(기운 가로대 밑처럼 똑같은 열이 하나도 없을 때. 늘이면 가로대가 살짝 계단 져 보인다)
+    const alike = (i, loose) => {
       if (bx[i] < 0 || bx[i - 1] < 0 || bs[i] !== bs[i - 1]) return false;
       const g = ln.segs[bs[i]];
       if (g.fixed) return false;
@@ -1052,11 +1053,21 @@
       let run = 0;
       for (let y = g.ya; y <= g.yb; y++) {
         const o = y * W + bx[i];
-        if (sym[o] !== sym[o - 1]) return false;
+        if (!loose && sym[o] !== sym[o - 1]) return false;
         run = sym[o] ? run + 1 : 0;
         if (run > TALL) return false;
       }
       return true;
+    };
+    // 머리 가까이가 아닌 열에서 가장 길게 이어진 세로 잉크(늘일 열을 고르는 마지막 수단). 늘이면 안 되는 열이면 -1
+    const tallest = i => {
+      if (bx[i] < 0 || bx[i - 1] < 0 || bs[i] !== bs[i - 1]) return -1;
+      const g = ln.segs[bs[i]];
+      if (g.fixed) return -1;
+      for (const hx of systems[g.sys].heads) if (Math.abs(hx - bx[i]) <= NEAR) return -1;
+      let run = 0, top = 0;
+      for (let y = g.ya; y <= g.yb; y++) { run = sym[y * W + bx[i]] ? run + 1 : 0; if (run > top) top = run; }
+      return top;
     };
     // 덩이 가운데에서 다음 덩이 가운데까지를 한 구간으로 보고, 구간마다 필요한 너비를 맞춘다
     const GAPE = Math.round(0.7 * SP);
@@ -1077,6 +1088,14 @@
       // 빈칸이 없는 구간(기둥을 잇는 가로대 밑처럼 음표가 빽빽한 곳)은 옆 열과 똑같이 생긴 열을 겹쳐 늘인다
       const twins = [];
       if (!runs.length && extra) for (let i = p + 1; i < q; i++) if (alike(i)) twins.push(i);
+      if (!runs.length && extra && !twins.length) for (let i = p + 1; i < q; i++) if (alike(i, true)) twins.push(i);
+      // 그래도 없으면(흐린 그림을 키워 가로대가 두꺼운 곳) 머리에서 떨어진 열 가운데 세로 잉크가 가장 짧은 열 몇 개를 늘인다
+      if (!runs.length && extra && !twins.length) {
+        const cand = [];
+        for (let i = p + 1; i < q; i++) { const t = tallest(i); if (t >= 0) cand.push([t, i]); }
+        cand.sort((a, b) => a[0] - b[0]);
+        for (const [, i] of cand.slice(0, 3).sort((a, b) => a[1] - b[1])) twins.push(i);
+      }
       let ri = 0, ti = 0;
       for (let i = p; i < q; i++) {
         if (fixed[i]) {
@@ -1089,8 +1108,41 @@
         i = r.a + r.len - 1;
       }
     }
+    // 음표가 빽빽해(가로대 밑처럼) 바탕을 늘릴 수 없던 구간에서는 이웃 글자가 겹친다. 그런 줄만 글자 자리 X를 옮겨 벌린다.
+    // 이웃 글자 사이가 위에서 잰 need만큼은 되게 하되, 원래 자리(U, 음표 밑)에서 옮기는 거리의 제곱 합이 가장 작게 한다:
+    // y = U - (앞 글자들의 need 합)이 줄지 않게 맞추는 단조 회귀(이웃한 무리를 평균으로 합친다). 이미 넉넉한 줄은 그대로다.
+    // 벌려도 악보 줄의 너비 안에 다 들지 않으면(원본 가사가 음표보다 촘촘한 줄) 그 줄의 가사 글자만 들어갈 만큼 줄인다(fit, 반까지)
+    let fit = 1;
+    if (cl.length) {
+      const spread = k => {
+        const S = [0], blocks = [];
+        for (let i = 1; i < cl.length; i++) S.push(S[i - 1] + k * f * ((cl[i - 1].w + cl[i].w) / 2 + cl[i].gap));
+        cl.forEach((c, i) => {
+          blocks.push({ sum: c.U - S[i], n: 1 });
+          for (let z = blocks.length; z > 1 && blocks[z - 2].sum / blocks[z - 2].n > blocks[z - 1].sum / blocks[z - 1].n; z--) {
+            const b = blocks.pop(); blocks[z - 2].sum += b.sum; blocks[z - 2].n += b.n;
+          }
+        });
+        let i = 0;
+        for (const b of blocks) for (let q = 0; q < b.n; q++, i++) cl[i].X = b.sum / b.n + S[i];
+        return S[S.length - 1];
+      };
+      spread(1);
+      if (cl.some(c => Math.abs(c.X - c.U) >= 0.5)) {
+        const first = cl[0], last = cl[cl.length - 1], half = (c, k) => k * f * c.w / 2;
+        // 원래도 줄 끝 밖으로 조금 나가 있던 만큼은 나가도 된다
+        const lo = Math.min(0, first.U - half(first, 1)), hi = Math.max(cols.length - 1, last.U + half(last, 1));
+        const whole = spread(1) + half(first, 1) + half(last, 1);
+        fit = Math.max(0.5, Math.min(1, (hi - lo) / whole));
+        if (fit < 1) spread(fit);
+        let move = 0;
+        if (last.X + half(last, fit) > hi) move = hi - last.X - half(last, fit);
+        if (first.X - half(first, fit) + move < lo) move = lo - first.X + half(first, fit);
+        if (move) for (const c of cl) c.X += move;
+      }
+    }
     ln.bx = Int32Array.from(bx); ln.bs = Uint8Array.from(bs); ln.cols = Int32Array.from(cols); ln.clusters = cl;
-    ln.up = up; ln.dn = dn; ln.lead = lead; ln.lyrH = lyrH; ln.f = f;
+    ln.up = up; ln.dn = dn; ln.lead = lead; ln.lyrH = lyrH; ln.f = f; ln.fit = fit;
     ln.width = cols.length; ln.height = up + dn + (lyrH ? lead + lyrH : 0);
     return ln;
   }
@@ -1445,19 +1497,25 @@
     return out;
   }
 
-  // 글자 자리마다 제 음표를 짝짓는다: 글자와 (이어 받는 음이 아닌) 음표를 왼쪽부터 차례를 지키며 가로 자리가 가장 가깝게.
-  // 음표가 글자보다 적게 읽혔으면 짝짓지 않는다
-  function pairNotes(xs, on) {
+  // 글자 자리마다 제 음표를 짝짓는다: 글자와 (이어 받는 음이 아닌) 음표를 왼쪽부터 차례를 지키며 짝짓는다.
+  // 덩이(낱말)의 첫 글자는 가로 자리가 가장 가까운 음표에, 같은 덩이의 다음 글자들은 그다음 음표들에 차례로 놓이게 한다:
+  // 이어지는 글자의 자리 차이는 가볍게(CONT) 치고, 덩이 안에서 음표를 건너뛰면 그만큼 벌한다(SKIP).
+  // 원본 가사를 음표보다 촘촘히 붙여 적은 악보에서 가까운 음표만 고르면 뒤로 갈수록 한 음표씩 밀리기 때문이다.
+  // cont[i]: i번째 글자가 앞 글자와 같은 덩이인지. 음표가 글자보다 적게 읽혔으면 짝짓지 않는다
+  function pairNotes(xs, on, cont, SP) {
     const n = xs.length, m = on.length, out = new Array(n).fill(null);
     if (!n || m < n) return out;
+    const CONT = 0.3, SKIP = (SP || 16);
     const INF = 1e15, cost = [], pick = [];
     for (let i = 0; i < n; i++) {
       cost.push(new Float64Array(m).fill(INF)); pick.push(new Int32Array(m).fill(-1));
+      const w = cont && cont[i] ? CONT : 1, pen = cont && cont[i] ? SKIP : 0;
+      // best: 앞 글자를 j' < j에 놓은 값 가운데 cost[i-1][j'] + pen·(j - j' - 1)이 가장 작은 것(pen·j'를 빼 둔 값으로 늘 갱신)
       let best = INF, arg = -1;
       for (let j = i; j < m; j++) {
-        if (i && j > 0 && cost[i - 1][j - 1] < best) { best = cost[i - 1][j - 1]; arg = j - 1; }
+        if (i && j > 0 && cost[i - 1][j - 1] < INF) { const v = cost[i - 1][j - 1] - pen * (j - 1); if (v < best) { best = v; arg = j - 1; } }
         if (i && arg < 0) continue;
-        cost[i][j] = Math.abs(xs[i] - on[j].x) + (i ? best : 0); pick[i][j] = arg;
+        cost[i][j] = w * Math.abs(xs[i] - on[j].x) + (i ? best + pen * (j - 1) : 0); pick[i][j] = arg;
       }
     }
     let j = -1, best = INF;
@@ -1465,6 +1523,8 @@
     for (let i = n - 1; i >= 0 && j >= 0; i--) { out[i] = on[j]; j = pick[i][j]; }
     return out;
   }
+  // 짝지을 음표: 이어 받는 음은 빼고, 반 칸보다 가까이 붙은 것(한 음표를 두 번 읽은 것)은 하나로 친다
+  const onsets = (s, SP) => { const out = []; for (const q of s.notes) if (!q.tied && !(out.length && q.x - out[out.length - 1].x < 0.5 * SP)) out.push(q); return out; };
   // 단 s의 lo~hi 열에서 악보 잉크가 한 칸에 얼마나 있는지
   const inkAt = (model, s, x) => { let n = 0; for (let y = s.upLimit; y <= s.staffBottom; y++) { const o = y * model.W + x; if (model.sym[o] && !model.text[o]) n++; } return n; };
   // 가장 넓게 빈(오선만 지나는) 곳의 가운데 열. 없으면 -1
@@ -1538,7 +1598,7 @@
     // 가사 줄마다 자를 때 쓸 것들
     const ctxs = new Map();
     const ctx = k => {
-      if (!ctxs.has(k)) { const t = tracks[k], s = systems[t.sys]; ctxs.set(k, { t, s, own: bars.filter(b => b.sys === t.sys), noteOf: pairNotes(t.slots.map(q => q.x), s.notes.filter(q => !q.tied)) }); }
+      if (!ctxs.has(k)) { const t = tracks[k], s = systems[t.sys]; ctxs.set(k, { t, s, own: bars.filter(b => b.sys === t.sys), noteOf: pairNotes(t.slots.map(q => q.x), onsets(s, SP), t.slots.map((q, i) => i > 0 && q.blob === t.slots[i - 1].blob), SP) }); }
       return ctxs.get(k);
     };
     const barAt = (c, x) => c.own.find(b => x >= b.x0 && x <= b.x1) || (x < c.own[0].x0 ? c.own[0] : c.own[c.own.length - 1]);
@@ -1559,7 +1619,8 @@
       const f = found[k];
       if (!f) { info.push({ row: q.row, key: q.key, ok: false }); return; }
       const ta = tracks[f.A.k], tb = tracks[f.B.k], segs = [], S = [];
-      const take = (k2, a, b, seg) => { const t = tracks[k2]; for (let i = a; i <= b; i++) S.push({ x: t.slots[i].x, ch: t.slots[i].ch, seg }); };
+      // 글자 자리마다 짝지은 음표(noteOf)가 있으면 그 음표 머리 밑에 놓는다. 원본 가사가 음표보다 촘촘히 적혀 글자 자리가 음표와 어긋난 악보가 있어서다
+      const take = (k2, a, b, seg) => { const t = tracks[k2], no = ctx(k2).noteOf; for (let i = a; i <= b; i++) S.push({ x: no[i] ? no[i].x : t.slots[i].x, ch: t.slots[i].ch, seg }); };
       // 줄의 구간(두 군데에 나뉘어 적힌 줄은 구간이 둘): 한 가사 줄 안이면 조각 하나, 다음 단으로 넘어가면 두 조각
       for (const z of f.parts || [f]) {
         const t1 = tracks[z.A.k], t2 = tracks[z.B.k], n = segs.length;
@@ -1903,16 +1964,16 @@
       const ltop = top + sh + Math.round(ln.lead * s);
       if (ln.tokens && ln.tokens.length) {
         // 새로 쓴 가사: 글자마다 제 자리 가운데에 놓는다
-        const px = Math.max(8, Math.round(ln.f * em * s));
+        const px = Math.max(8, Math.round(ln.f * (ln.fit || 1) * em * s));
         if (opt.glyph) for (const c of ln.clusters) {
           const t = opt.glyph(c.s, px);
-          if (t) stamp(t, Math.round(dx0 + (c.U + 0.5) * s - t.w / 2), ltop);
+          if (t) stamp(t, Math.round(dx0 + (c.X + 0.5) * s - t.w / 2), ltop);
         }
       } else if (ln.lyr) {
         // 원본 가사 그림: 덩이마다 제 가운데를 지키며 키운다
-        const k = s * ln.f, lh = Math.round((ln.lyr[1] - ln.lyr[0] + 1) * k);
+        const k = s * ln.f * (ln.fit || 1), lh = Math.round((ln.lyr[1] - ln.lyr[0] + 1) * k);
         for (const c of ln.clusters) {
-          const cx = dx0 + (c.U + 0.5) * s, w = Math.round(c.w * k), left = Math.round(cx - w / 2);
+          const cx = dx0 + (c.X + 0.5) * s, w = Math.round(c.w * k), left = Math.round(cx - w / 2);
           for (let j = 0; j < lh; j++) {
             const fy = ln.lyr[0] + (j + 0.5) / k - 0.5, ya = Math.max(ln.lyr[0], Math.min(ln.lyr[1], Math.floor(fy))), yb = Math.min(ln.lyr[1], ya + 1), ty = Math.max(0, Math.min(1, fy - ya));
             for (let i = 0; i < w; i++) {
