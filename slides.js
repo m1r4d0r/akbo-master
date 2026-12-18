@@ -129,7 +129,7 @@
       if (t && !st.title.trim()) { st.title = t; $('titleIn').value = t; }
     }
     // 읽는 동안 가사 칸에 직접 쓴 글이 있으면 그 글을 둔다
-    if (!st.text.trim()) { const keep = sung(model); setText(SheetCut.draft(model, { lines: st.lines, lyric: st.lyric, staff: st.staff, keep, repeats: SheetCut.autoRepeats(model, keep), measure })); }
+    if (!st.text.trim()) { const keep = sung(model); setText(SheetCut.draft(model, { lines: st.lines, lyric: st.lyric, staff: st.staff, keep, repeats: SheetCut.autoRepeats(model, keep), measure, trace: self.__akbo ? (st.trace = {}) : undefined })); }
     else replan();
     if (!/찾지 못했|살펴보/.test($('msg').textContent)) say(hint());
   }

@@ -1844,6 +1844,30 @@
       }
       const onBar = c => S.barlines.some(b => c.x0 <= b.xb + 2 && c.x1 >= b.xa - 2);
 
+      // 단 중간의 박자표: 마디줄 바로 뒤에 위 숫자(오선 위 절반)와 아래 숫자(아래 절반)가 겹쳐 선 것(붙어서 한 덩이인 것도).
+      // 숫자는 읽지 않는다. 박자는 그 뒤 마디들의 길이로 정한다(아래 '박자')
+      S.midTimes = [];
+      for (const c of mine) {
+        if (c.kind || c.x0 <= S.xStart + SP) continue;
+        const kind = digitKind(c);
+        if (kind !== 'top' && kind !== 'bot' && kind !== 'both') continue;
+        if (!S.barlines.some(b => c.x0 - b.xb >= -1 && c.x0 - b.xb <= 2.2 * SP)) continue;
+        // 위아래 숫자가 붙어 한 덩이로 잡힌 것
+        if (kind === 'both') { if (!S.midTimes.some(t => t.x0 <= c.x1 && t.x1 >= c.x0)) { c.kind = 'time'; S.midTimes.push({ x0: c.x0, x1: c.x1 }); } continue; }
+        const cx = (c.x0 + c.x1) / 2, want = kind === 'top' ? 'bot' : 'top';
+        const d = mine.find(o => o !== c && !o.kind && digitKind(o) === want && Math.abs((o.x0 + o.x1) / 2 - cx) <= 0.7 * SP);
+        // 짝 숫자가 옆 음표 머리에 붙어 따로 잡히지 않았으면, 그 절반 칸이 숫자만큼 차 있는지 본다
+        if (!d) {
+          const ya = kind === 'top' ? st.mid + 0.2 * SP : st.top + 0.2 * SP, yb = kind === 'top' ? st.bottom - 0.2 * SP : st.mid - 0.2 * SP;
+          const q = inkIn(sym, W, H, c.x0, ya, c.x1, yb);
+          if (q.n < 0.3 * (c.x1 - c.x0 + 1) * (yb - ya)) continue;
+        }
+        const x0 = d ? Math.min(c.x0, d.x0) : c.x0, x1 = d ? Math.max(c.x1, d.x1) : c.x1;
+        if (S.midTimes.some(t => t.x0 <= x1 && t.x1 >= x0)) continue;
+        c.kind = 'time'; if (d) d.kind = 'time';
+        S.midTimes.push({ x0, x1 });
+      }
+
       // 도돌이 괄호(1. 2.): 오선 위의 얇고 긴 가로선 + 왼쪽 끝의 내려오는 세로 토막
       S.voltas = [];
       {
@@ -2407,15 +2431,22 @@
           while (i < nb && bnd[i].x < e.x) i++;
           cells[i].events.push(e);
         }
-        // 맨 끝 마디줄 뒤의 빈 칸은 버린다
-        while (cells.length && !cells[cells.length - 1].events.length && cells.length > 1 && cells[cells.length - 1].left) cells.pop();
+        // 맨 끝 마디줄 뒤의 빈 칸은 버린다(거기 미리 적은 박자표는 다음 단 첫 마디의 것이다)
+        const carry = part.nextTime;
+        part.nextTime = false;
+        while (cells.length && !cells[cells.length - 1].events.length && cells.length > 1 && cells[cells.length - 1].left) {
+          const c = cells.pop();
+          if ((r.S.midTimes || []).some(t => t.x0 >= c.left.x)) part.nextTime = true;
+        }
         // 맨 앞: 첫 마디줄이 도돌이 시작이면서 앞이 비었으면 버린다
         if (cells.length > 1 && !cells[0].events.length) cells.shift();
         cells.forEach((c, i) => {
           const lx = c.left ? c.left.x : r.S.xStart;
           const volta = r.S.voltas.some(v => Math.abs(v.x0 - lx) <= 1.6 * SP || (!c.left && v.x0 <= lx + 1.6 * SP));
+          const firstX = c.events.length ? Math.min(...c.events.map(e => e.x0 != null ? e.x0 : e.x)) : (c.right ? c.right.x : r.S.st.xR);
+          const timeSig = (i === 0 && carry) || (r.S.midTimes || []).some(t => t.x0 >= lx - 2 && t.x1 <= firstX + 2);
           part.bars.push({
-            voltaStart: volta,
+            voltaStart: volta, timeSig,
             events: c.events, staff: r,
             repStart: !!(c.left && c.left.repStart), repEnd: !!(c.right && c.right.repEnd),
             final: !!(c.right && c.right.thick && !c.right.repEnd && !c.right.repStart),
@@ -2453,7 +2484,30 @@
     // 조표는 단마다 같다. 표가 같으면 더 많이 읽힌 쪽(임시표는 덧붙기보다 빠지기 쉽다)
     // opt.keyHint: 같은 악보를 다른 크기로 읽은 조표. 이 그림에서 조표를 하나도 못 읽었으면 그것을 쓴다
     // (작은 악보를 키운 그림에서는 조표가 음자리표·박자표와 붙어 못 읽는 일이 있다)
-    const fifths = +Object.entries(fifthsVotes).sort((a, b) => b[1] - a[1] || Math.abs(+b[0]) - Math.abs(+a[0]))[0][0] || opt.keyHint || 0;
+    let fifths = +Object.entries(fifthsVotes).sort((a, b) => b[1] - a[1] || Math.abs(+b[0]) - Math.abs(+a[0]))[0][0] || opt.keyHint || 0;
+    // 임시표로 조표 검산: 조표에 든 음에는 임시표를 붙이지 않는다.
+    // 마디마다 음이름별 첫 음에 붙은 임시표를 세어, 3마디 이상 나오는 음이 거의(75%) 늘 같은 임시표를 달고 있으면
+    // 조표를 놓친 것(올림표·내림표) 또는 하나 더 읽은 것(조표 끝 음에 제자리표)이다
+    if (!opt.keyHint) {
+      const tally = Array.from({ length: 7 }, () => ({ bars: 0, sharp: 0, flat: 0, natural: 0 }));
+      for (const part of parts) for (const bar of part.bars) {
+        const seen = new Set();
+        for (const e of bar.events) {
+          if (e.type !== 'note') continue;
+          for (const h of e.heads) {
+            const k = mod7(h.step);
+            if (seen.has(k)) continue;
+            seen.add(k); tally[k].bars++;
+            if (h.acc) tally[k][h.acc] = (tally[k][h.acc] || 0) + 1;
+          }
+        }
+      }
+      const always = (k, acc) => tally[k].bars >= 3 && tally[k][acc] >= 0.75 * tally[k].bars;
+      if (fifths > 0) while (fifths > 0 && always(SHARP_ORDER[fifths - 1], 'natural')) fifths--;
+      else if (fifths < 0) while (fifths < 0 && always(FLAT_ORDER[-fifths - 1], 'natural')) fifths++;
+      if (fifths >= 0 && !(fifths === 0 && always(FLAT_ORDER[0], 'flat'))) while (fifths < 7 && always(SHARP_ORDER[fifths], 'sharp')) fifths++;
+      if (fifths <= 0) while (fifths > -7 && always(FLAT_ORDER[-fifths], 'flat')) fifths--;
+    }
     const kalt = keyAlter(fifths);
 
     /* --- 임시표: 오선 단위로, 마디 안에서 왼쪽부터 --- */
@@ -2794,6 +2848,23 @@
       else if (!th && e68 > e34 * 2 + 1) meter = [6, 8];
     }
     if (opt.meter) { meter = opt.meter; L = meter[0] * 4 / meter[1]; }
+    // 곡 중간에 박자가 바뀌는 곳(단 중간의 박자표): 그 마디부터 다음 박자표 앞까지는
+    // 그 구간 마디들의 길이 가운데 가장 흔한 값(1~6박, 반 박 단위)이 한 마디다. 같은 수면 곡 전체의 박자에 가까운 쪽
+    for (const part of parts) {
+      let cur = L;
+      part.bars.forEach((bar, bi) => {
+        if (bar.timeSig && bi > 0 && !opt.meter) {
+          const cnt = {};
+          for (let j = bi; j < part.bars.length && (j === bi || !part.bars[j].timeSig); j++) {
+            const k = Math.round(part.bars[j].sum * 4) / 4;
+            if (k >= 1 && k <= 6 && Number.isInteger(k * 2)) cnt[k] = (cnt[k] || 0) + 1;
+          }
+          const top = Object.entries(cnt).sort((a, b) => b[1] - a[1] || Math.abs(a[0] - L) - Math.abs(b[0] - L))[0];
+          cur = top ? +top[0] : L;
+        }
+        bar.L = cur;
+      });
+    }
 
     // 두 성부가 함께 쓰는 자리의 쉼표와 기둥 없는 온음표: 한쪽 성부가 그것 없이도 찼으면 다른 쪽 것이다
     for (const part of parts) for (const bar of part.bars) {
@@ -2802,6 +2873,7 @@
       bar.sharedDone = o.sharedDone = true;
       const sh = bar.events.filter(e => e.shared);
       if (!sh.length) continue;
+      const L = bar.L;
       const dOf = e => (e.type === 'rest' && e.kind === 'whole') ? L : e.d;
       const own = b => b.events.reduce((a, e) => a + (e.shared ? 0 : e.d), 0);
       const o1 = own(bar), o2 = own(o), tot = sh.reduce((a, e) => a + dOf(e), 0);
@@ -2826,13 +2898,14 @@
 
     // 온쉼표 하나뿐인 마디는 한 마디 쉼
     for (const part of parts) for (const bar of part.bars) {
-      if (bar.events.length === 1 && bar.events[0].type === 'rest' && bar.events[0].kind === 'whole') { bar.events[0].d = L; bar.sum = L; }
+      if (bar.events.length === 1 && bar.events[0].type === 'rest' && bar.events[0].kind === 'whole') { bar.events[0].d = bar.L; bar.sum = bar.L; }
     }
 
     /* --- 리듬 검산: 박자에 안 맞는 마디는 가장 의심스러운 곳을 고쳐 맞춘다 --- */
     const fixes = [];
     for (const part of parts) {
       part.bars.forEach((bar, bi) => {
+        const L = bar.L;
         if (!bar.events.length || Math.abs(bar.sum - L) < 1e-6) return;
         const edge = bi === 0 || bi === part.bars.length - 1;
         if (edge && bar.sum < L) return; // 못갖춘마디
@@ -2904,7 +2977,7 @@
       clef: part.clef || 'G',
       bars: part.bars.map(bar => ({
         repStart: bar.repStart, repEnd: bar.repEnd, final: bar.final, ending: bar.ending || 0, sum: bar.sum, fixed: bar.fixed || null, sysBreak: !!bar.sysBreak, absent: !!bar.absent,
-        ok: Math.abs(bar.sum - L) < 1e-6,
+        ok: Math.abs(bar.sum - bar.L) < 1e-6, L: bar.L, timeSig: !!bar.timeSig,
         ev: bar.events.map(e => Object.assign(e.type === 'rest' ? { rest: true, d: e.d }
           : e.heads.length > 1 ? { chord: e.heads.map(h => ({ s: h.step, alt: h.alt })).sort((a, b) => a.s - b.s), d: e.d, tie: !!e.tie }
             : { s: e.heads[0].step, alt: e.heads[0].alt, d: e.d, tie: !!e.tie }, e.fixed ? { fixed: e.fixed } : null)),

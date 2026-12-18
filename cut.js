@@ -663,7 +663,10 @@
       const b = out[k + 1];
       if (!b) return false;
       const last = a.bars[a.bars.length - 1];
-      return b.bars[0] === last + 1 && !breaks.has(last) && (a.verse === b.verse || a.n === 1 || b.n === 1);
+      // 단 끝이나 처음의 좁은 빈 마디(줄 끝에 미리 적은 박자표·조표 따위)는 건너뛰어 이어 본다
+      let next = last + 1;
+      while (next < b.bars[0] && !keep[next] && (bars[next].sys === a.sys || bars[next].sys === b.sys) && bars[next].x1 - bars[next].x0 < 4 * model.SP) next++;
+      return b.bars[0] === next && !breaks.has(last) && (a.verse === b.verse || a.n === 1 || b.n === 1);
     });
     return { list: out, link };
   }
@@ -741,8 +744,9 @@
         for (const b of row) {
           const c = (b.a + b.b) / 2;
           if (b.dash || c < t.x0 || c > t.x1) continue;
-          const w = (b.b - b.a + 1) / b.n;
-          for (let q = 0; q < b.n; q++) slots.push({ k, sys: t.sys, ri, x: b.a + (q + 0.5) * w, w, blob: b, q, row, rep: t.rep, lane: t.lane });
+          // 한글로 읽힌 덩이는 읽은 글자 수만큼 자리를 나눈다(폭으로 어림한 글자 수보다 낫다)
+          const g = [...(b.text || '')], n = g.length && g.every(ch => isWide(ch) || ch === '\u25a1') ? g.length : b.n, w = (b.b - b.a + 1) / n;
+          for (let q = 0; q < n; q++) slots.push({ k, sys: t.sys, ri, x: b.a + (q + 0.5) * w, w, blob: b, q, n, row, rep: t.rep, lane: t.lane });
         }
       }
       range.push([a, slots.length]);
@@ -764,6 +768,12 @@
       for (let k = i; k < j; k++) sum += tl[k].d;
       return sum;
     };
+    // 글자로 본 끊는 자리: 앞 글자가 말을 맺거나 잇는 어미이고 다음 글자가 조사(는·를·을·께)가 아니면 낱말이 끝난 자리다
+    const chOf = t => [...(t.blob.text || '')][t.q] || '';
+    // 조사로 보이는 글자: 는·를·을·께·의·에는 늘, 이·은은 받침 있는 글자 뒤에서
+    const coda = ch => { const u = ch.charCodeAt(0) - 0xac00; return u >= 0 && u < 11172 && u % 28 > 0; };
+    const particle = (L, R) => { const r = chOf(R); return /^[는를을께의에]$/.test(r) || (/^[이은]$/.test(r) && coda(chOf(L))); };
+    const wordEnd = (L, R) => /[면고며서니죠네요]/.test(chOf(L)) && !particle(L, R);
     // 구절 사이로 볼 만큼 넓은 틈: 그 줄의 보통 틈의 세 배는 되어야 한다
     const far = row => Math.max(2.6 * SP, 3 * row.gap);
     for (let c = 1; c < N; c++) {
@@ -783,10 +793,19 @@
         if (joined && pen[c] < 0.6) {
           const ls = systems[L.sys], sung = longHold(ls, L.x, Infinity), rs = systems[R.sys], rest = (rs.time || []).some(q => q.rest && q.x < R.x);
           if ((ls.time || []).length && sung > 0 && sung < 1.5 && !rest) pen[c] = 0.6;
+          // 앞 단 끝 글자를 길게(1.5박 이상) 부르고 다음 단이 짧은 음으로 시작하면 구절 끝이다
+          else if (sung >= 1.5 && longHold(rs, R.x, c + 1 < N && slots[c + 1].k === R.k ? slots[c + 1].x : Infinity) < 1.5) pen[c] = Math.min(pen[c], 0.1);
         }
         continue;
       }
-      if (L.blob === R.blob) { pen[c] = 1.6; continue; }
+      // 한 덩이로 읽힌 글자들 사이: 이어 쓴 낱말 안이 보통이지만, 글자 인식이 띄어 쓴 낱말을 붙여 읽은 곳일 수 있다.
+      // 이음 어미(~면, ~고, ~며 …) 뒤는 그 가운데 끊어도 되는 자리다
+      // 덩이 안의 글자 자리는 고르게 나눈 어림이라 부르는 길이는 약하게만 본다(1박 이상 부른 음 뒤)
+      if (L.blob === R.blob) {
+        const s = systems[list[L.k].sys], sung = longHold(s, L.x, R.x);
+        pen[c] = Math.max(0.8, 1.6 - (wordEnd(L, R) ? 0.6 : 0) - (sung >= 1 ? 0.6 : 0));
+        continue;
+      }
       // 두 글자 사이에서 가장 넓게 빈 칸(붙임표가 놓인 틈은 구절 사이가 아니다)
       const t = list[L.k], s = systems[t.sys];
       let a = L.blob.b + 1, b = a - 1, from = a;
@@ -804,9 +823,14 @@
       const sung = longHold(s, L.x, R.x), rest = (s.time || []).some(q => q.rest && q.x > L.x && q.x < R.x);
       // 1박을 부르는 음 뒤는 글자가 붙어 있어도 쉬어 갈 수 있는 자리(0.4~0.5), 그보다 짧을수록 구절 중간이다(점8분 0.6, 더 짧으면 0.8).
       // 붙임표로 늘인 음 뒤는 낱말 중간이다
-      if (sung >= 1.5 || rest) pen[c] = 0;
-      else if (sung >= 1 && !held) pen[c] = Math.min(Math.max(pen[c], 0.4), 0.5);
-      else if (sung > 0) pen[c] = Math.max(pen[c], sung >= 1 ? 0.4 : sung >= 0.75 ? 0.6 : 0.8, held ? 0.9 : 0);
+      // 붙임표로 늘였어도 1박 넘게 부른 음 뒤는 쉬어 갈 수 있다(위에— 주님의).
+      // 긴 음 다음 글자도 길게 부르면(영— 광—) 구절은 그 다음 글자까지다: 두 긴 음 사이보다 뒤 긴 음 다음이 낫다
+      const next = rest ? 0 : longHold(s, R.x, c + 1 < N && slots[c + 1].k === R.k ? slots[c + 1].x : Infinity);
+      if (rest || (sung >= 1.5 && next < 1.5)) pen[c] = 0;
+      else if (particle(L, R)) pen[c] = Math.max(pen[c], 1.2);
+      else if (sung >= 1.5) pen[c] = Math.max(pen[c], 0.8);
+      else if (sung >= 1) pen[c] = Math.min(Math.max(pen[c], 0.4), 0.5);
+      else if (sung > 0) pen[c] = Math.max(pen[c], sung >= 0.75 ? 0.6 : 0.8, held ? 0.9 : 0);
     }
     return { slots, range, pen };
   }
@@ -1783,7 +1807,7 @@
       let out = '', inPage = 1;
       slots.forEach((t, c) => {
         // 한글이 글자 수대로 읽힌 덩이는 자리마다 한 자씩, 그 밖의 덩이(로마자 낱말 등)는 첫 자리에 통째로 적는다
-        const g = [...(t.blob.text || '')], whole = g.length && !(g.length === t.blob.n && g.every(ch => isWide(ch) || ch === '\u25a1'));
+        const g = [...(t.blob.text || '')], whole = g.length && !(g.length === t.n && g.every(ch => isWide(ch) || ch === '\u25a1'));
         const ch = whole ? (t.q ? '' : (c && !start[c] ? ' ' : '') + g.join('')) : g[t.q] || '\u25a1';
         if (c && start[c]) {
           // 장은 줄 수가 차면 바꾸고, 악보에서 앞으로 되돌아가는 자리(뒤로 보낸 2절이 시작하는 곳)에서도 바꾼다
@@ -1826,8 +1850,12 @@
       }
       sum[c + 1] = sum[c] + Math.max(w + Math.min(run, tight), glyph);
     });
-    const fits = (p, q) => sum[q] - sum[p] + preW <= room;
+    // 실제로 그려 보니 넘친 줄(과 그 줄을 품는 줄)은 들어가지 않는 것으로 친다
+    const over = [];
+    const fits = (p, q) => sum[q] - sum[p] + preW <= room && !over.some(r => p <= r[0] && q >= r[1]);
     const est = (p, q) => 1.2 * (edge[q] - edge[p]) + preW;
+    const layout = () => {
+    start.set(hard.subarray(0, N));
     for (let a = 0; a < N;) {
       let b = a + 1;
       while (!hard[b]) b++;
@@ -1839,7 +1867,9 @@
         if (!fits(q, c) && c - q > 1) continue;
         // 원본에서 긴 줄(줄여 붙여야 드는 줄)은 낱말 가운데를 끊는 것보다 나을 때만 쓴다
         const slack = Math.max(0, 1 - w / room), over = Math.max(0, w / room - 1);
-        const v = f[q - a] + (q > a ? 3 * pen[q] : 0) + 1.5 * slack * slack + (over > 0 && c - q > 1 ? 1.5 + 3 * over : 0);
+        // 한두 글자만 남는 줄은 거의 언제나 구절이 잘못 나뉜 것이다
+        // 노래가 쉬어 가는 자리(값 0)는 줄이 짧아지더라도 끊는 편이 낫다
+        const v = f[q - a] + (q > a ? 3 * pen[q] - (pen[q] === 0 ? 0.5 : 0) : 0) + 1.5 * slack * slack + (over > 0 && c - q > 1 ? 1.5 + 3 * over : 0) + (b - a > 2 && c - q <= 2 ? 3 - (c - q) : 0);
         if (v < f[c - a]) { f[c - a] = v; from[c - a] = q; }
       }
       for (let c = b; c > a; c = from[c - a]) if (from[c - a] > a) start[from[c - a]] = 1;
@@ -1859,7 +1889,20 @@
       }
       if (best !== c) { start[c] = 0; start[best] = 1; if (best > c) c = best; }
     }
+    };
+    layout();
     let text = write();
+    // 줄 너비 어림이 후해서 실제로 그린 줄이 넘치면, 어림을 조여 처음부터 다시 나눈다(넘친 줄만 쪼개면 구절이 어긋나기 쉽다)
+    for (let round = 0; round < 6; round++) {
+      const pl = plan(model, Object.assign({}, opt, { text }));
+      if (!pl.fit) break;
+      const wide = pl.lines.filter(ln => ln.typed >= 0 && ln.width * pl.scaleH / roomW > 1).map(ln => pl.fit.rows[ln.typed]).filter(r => r && r.to - r.from >= 2);
+      if (!wide.length) break;
+      for (const r of wide) over.push([r.from, r.to]);
+      layout(); text = write();
+    }
+    // 살펴보기(slides.html?debug): 글자 자리마다 끊는 값과 고른 줄 끝
+    if (opt.trace) Object.assign(opt.trace, { fits, est, room, hard: [...hard], list: sx.list.map((u, k) => ({ k, sys: u.sys, bars: u.bars.join(','), n: u.n, verse: u.verse, link: sx.link[k] })), slots: slots.map((t, c) => ({ c, k: t.k, sys: t.sys, x: Math.round(t.x), ch: [...(t.blob.text || '')][t.q] || '', pen: +pen[c].toFixed(2), start: start[c], hard: hard[c] })) });
     for (let round = 0; round < 16; round++) {
       const pl = plan(model, Object.assign({}, opt, { text }));
       if (!pl.fit) break;
@@ -1869,7 +1912,9 @@
       if (!r || r.to - r.from < 2) break;
       let best = -1, cost = Infinity;
       for (let c = r.from + 1; c < r.to; c++) {
-        const v = pen[c] + 2 * Math.abs((c - r.from) / (r.to - r.from) - 0.5);
+        // 한두 글자만 떨어져 나가는 자리는 피한다
+        const side = Math.min(c - r.from, r.to - c);
+        const v = pen[c] + 2 * Math.abs((c - r.from) / (r.to - r.from) - 0.5) + (side <= 1 ? 2 : side === 2 ? 0.5 : 0);
         if (v < cost) { cost = v; best = c; }
       }
       if (best < 0 || start[best]) break;

@@ -51,6 +51,7 @@
   // R: OMR.recognize의 결과, model: SheetCut.read의 모델(가사를 읽은 뒤면 글자도 쓴다), Cut: SheetCut
   function build(R, model, Cut) {
     const SP = model.SP, [beats, unit] = R.meter, L = beats * 4 / unit;
+    if (!R.parts[0].bars.some(b => b.timeSig)) for (const b of R.parts[0].bars) b.L = L;
     const systems = model.systems, kalt = keyAlter(R.fifths);
     const sysOf = y => { let best = 0, d = Infinity; systems.forEach((s, i) => { const v = Math.abs(y - (s.top + s.bottom) / 2); if (v < d) { d = v; best = i; } }); return best; };
     const part = R.parts[0];
@@ -69,7 +70,9 @@
         const del0 = heads.length > 0 && heads.every(h => h.hy != null && onText(h.hx, h.hy));
         return { id: (bi + 1) + ':' + i, rest: !!e.rest, heads, d: e.d, d0: e.d, base: null, dots: 0, tie: !!e.tie, tie0: !!e.tie, del: del0, del0, tiedIn: !!raw.tiedIn, x: raw.x != null ? raw.x : 0, lyr: [], beam: null };
       });
-      const b = { n: bi + 1, all: ev, ev, parts: [], sum: bar.sum, repStart: !!bar.repStart, repEnd: !!bar.repEnd, final: !!bar.final, ending: bar.ending || 0, off: 0, ok: true, x0: bar._at.x0, x1: bar._at.x1, top: bar._at.top, bottom: bar._at.bottom };
+      // 곡 중간에 박자가 바뀐 마디(timeSig)부터는 그 박자로 센다(L: 한 마디의 박 수)
+      const bL = bar.L || L, meter = Number.isInteger(bL) && unit !== 8 ? [bL, 4] : [Math.round(bL * 2), 8];
+      const b = { n: bi + 1, all: ev, ev, parts: [], sum: bar.sum, L: bL, meter, timeSig: !!bar.timeSig, repStart: !!bar.repStart, repEnd: !!bar.repEnd, final: !!bar.final, ending: bar.ending || 0, off: 0, ok: true, x0: bar._at.x0, x1: bar._at.x1, top: bar._at.top, bottom: bar._at.bottom };
       lines[sysOf((bar._at.top + bar._at.bottom) / 2)].bars.push(b);
       all.push(b);
     });
@@ -103,8 +106,9 @@
   // 엔진이 읽은 마디(score.src)마다 parts가 그 마디를 그릴 마디들이다. 마디줄을 놓쳐 여러 마디가 한 마디로 붙은 것(합이 한 마디보다 긴 것)은
   // 앞에서부터 한 마디가 찰 때마다 나눈다(음 하나가 경계를 넘으면 나누지 않는다)
   function derive(score) {
-    const L = score.L, unit = score.meter[1], all = [];
+    const unit = score.meter[1], all = [];
     for (const sb of score.src) {
+      const L = sb.L || score.L;
       const ev = sb.all.filter(e => !e.del);
       for (const e of ev) { const sh = shape(e.d); e.base = sh ? sh.base : null; e.dots = sh ? sh.dots : 0; e.beam = null; }
       sb.ev = ev;
@@ -123,7 +127,7 @@
       sb.parts = pieces.map((list, k) => ({
         n: k ? sb.n + '-' + (k + 1) : sb.n, src: sb, ev: list, sum: list.reduce((a, e) => a + e.d, 0), split: pieces.length > 1,
         repStart: k === 0 && sb.repStart, repEnd: k === pieces.length - 1 && sb.repEnd, final: k === pieces.length - 1 && sb.final, ending: sb.ending,
-        off: 0, ok: true, x0: sb.x0, x1: sb.x1, top: sb.top, bottom: sb.bottom
+        off: 0, ok: true, x0: sb.x0, x1: sb.x1, top: sb.top, bottom: sb.bottom, L, meter: sb.meter || score.meter, timeSig: k === 0 && !!sb.timeSig
       }));
       all.push(...sb.parts);
     }
@@ -135,9 +139,9 @@
       prev = e;
     }
     // 박자 검사: 마디의 길이 합이 박자와 같아야 한다. 못갖춘마디(첫 마디·끝 마디)와, 단 끝에서 둘로 나뉜 마디(두 조각의 합이 한 마디)는 괜찮다
-    const full = b => Math.abs(b.sum - L) < EPS;
+    const full = b => Math.abs(b.sum - b.L) < EPS;
     all.forEach((b, i) => {
-      const prev = all[i - 1], next = all[i + 1];
+      const prev = all[i - 1], next = all[i + 1], L = b.L;
       const pair = (prev && !full(prev) && Math.abs(prev.sum + b.sum - L) < EPS) || (next && !full(next) && Math.abs(next.sum + b.sum - L) < EPS);
       const edge = (i === 0 || i === all.length - 1 || b.repEnd) && b.sum < L + EPS;
       b.ok = b.ev.length > 0 && b.ev.every(e => e.base) && (full(b) || pair || edge);
@@ -240,7 +244,8 @@
     const prefix = 0.8 + 2.6 + (fifths ? 0.4 + 0.95 * fifths : 0) + (first ? 2.4 : 0.6);
     let fixed = prefix, flex = 0;
     const bars = ln.frags.map(({ b, ev: list, start, end }) => {
-      const lead = start ? 1.2 + (b.repStart ? 1.2 : 0) : 0.6, tail = end ? 0.5 + (b.repEnd ? 1.3 : b.final ? 0.6 : 0) : 0.6;
+      const sig = start && b.timeSig && !(first && b === ln.frags[0].b);
+      const lead = start ? 1.2 + (b.repStart ? 1.2 : 0) + (sig ? 2.6 : 0) : 0.6, tail = end ? 0.5 + (b.repEnd ? 1.3 : b.final ? 0.6 : 0) : 0.6;
       const ev = list.map(e => {
         const acc = e.heads.some(h => h.show != null) ? 1.2 : 0;
         const nat = 1.25 + 2.1 * Math.sqrt(Math.min(e.d, 4));
@@ -251,7 +256,7 @@
         return { e, acc, w };
       });
       fixed += lead + tail;
-      return { b, lead, tail, ev, start, end };
+      return { b, lead, tail, ev, start, end, sig };
     });
     // 위아래로 차지하는 높이(윗줄에서 위로 above, 아랫줄에서 아래로 below)
     let hi = 0, lo = 4;
@@ -314,7 +319,7 @@
           const ev = B.ev.map(E => { x += E.acc * sp; const hx = x + 0.65 * sp; x += E.w * k * sp; return { e: E.e, hx }; });
           x += B.tail * sp;
           if (!B.b.ok) boxes.push({ n: B.b.n, x: x0, y: y0 - 1.6 * sp, w: x - x0, h: 7.2 * sp });
-          return { b: B.b, x0, x1: x, ev, start: B.start, end: B.end };
+          return { b: B.b, x0, x1: x, ev, start: B.start, end: B.end, sig: B.sig };
         });
         const row0 = y0 + (4 + l.below) * sp;
         y += (l.height + GAP) * sp;
@@ -377,7 +382,7 @@
     for (const L of pg.lines) {
       k += '#' + L.y0.toFixed(1) + (L.first ? 'f' : '') + L.src.rows;
       for (const B of L.bars) {
-        k += '|' + B.b.n + (B.start ? 's' : '') + (B.end ? 'e' : '') + B.x1.toFixed(1) + (B.b.repStart ? 'R' : '') + (B.b.repEnd ? 'r' : '') + (B.b.final ? 'F' : '') + B.b.ending;
+        k += '|' + B.b.n + (B.start ? 's' : '') + (B.end ? 'e' : '') + B.x1.toFixed(1) + (B.b.repStart ? 'R' : '') + (B.sig ? 'T' + B.b.meter : '') + (B.b.repEnd ? 'r' : '') + (B.b.final ? 'F' : '') + B.b.ending;
         for (const q of B.ev) {
           const e = q.e;
           k += ',' + e.id + ':' + q.hx.toFixed(1) + ':' + e.d + (e.rest ? 'r' : '') + (e.tie ? '~' : '') + (e.beam ? (e.beam.up ? 'u' : 'd') + e.beam.list.length : '') + ':' + e.heads.map(h => h.s + '/' + h.alt + '/' + (h.show == null ? '' : h.show)).join('+') + ':' + lyricsOf(L.src.ln, e).join('/');
@@ -449,12 +454,19 @@
     if (L.first) {
       c.font = `700 ${2.3 * sp}px Georgia, "Times New Roman", serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
       const tx = x + 1.2 * sp;
-      c.fillText(String(score.meter[0]), tx, y0 + 1.05 * sp); c.fillText(String(score.meter[1]), tx, y0 + 3.05 * sp);
+      const m = (L.bars[0] && L.bars[0].b.meter) || score.meter;
+      c.fillText(String(m[0]), tx, y0 + 1.05 * sp); c.fillText(String(m[1]), tx, y0 + 3.05 * sp);
     }
     // 마디줄·도돌이·괄호
     L.bars.forEach((B, bi) => {
       const b = B.b;
       if (b.repStart && B.start) { thick(c, B.x0 + 0.1 * sp, y0, sp); thin(c, B.x0 + 0.75 * sp, y0, sp); dots(c, B.x0 + 1.25 * sp, y0, sp); }
+      // 곡 중간에 바뀐 박자표
+      if (B.sig) {
+        c.font = `700 ${2.3 * sp}px Georgia, "Times New Roman", serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+        const tx = B.x0 + (b.repStart ? 2.4 : 0.6) * sp + 1.3 * sp;
+        c.fillText(String(b.meter[0]), tx, y0 + 1.05 * sp); c.fillText(String(b.meter[1]), tx, y0 + 3.05 * sp);
+      }
       const xb = B.x1;
       if (!B.end) { /* 마디 중간에서 줄이 끝난다: 오선만 끊는다 */ }
       else if (b.repEnd) { dots(c, xb - 1.3 * sp, y0, sp); thin(c, xb - 0.8 * sp, y0, sp); thick(c, xb - 0.2 * sp, y0, sp); }
