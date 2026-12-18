@@ -504,6 +504,17 @@
       if (e.tiedIn) best.held.push(Math.round(h.x));
     }
     for (const s of systems) s.notes.sort((a, b) => a.x - b.x);
+    // 부르는 시간(첫 성부의 음·쉼표: 가로 자리와 길이, 4분음표 = 1): 가사의 줄을 노래가 쉬어 가는 자리(긴 음, 쉼표)에서 나누는 데 쓴다
+    for (const s of systems) s.time = [];
+    const first = score && score.parts && score.parts[0];
+    if (first) for (const bar of first.bars) (bar._events || []).forEach((e, i) => {
+      const y = e.type === 'rest' ? e.y : e.heads && e.heads.length ? e.heads[0].y : null, d = bar.ev && bar.ev[i] ? bar.ev[i].d : null;
+      if (y == null || !d) return;
+      let best = null, dd = Infinity;
+      for (const s of systems) { const v = Math.abs(y - (s.top + s.bottom) / 2); if (v < dd) { dd = v; best = s; } }
+      if (best && dd <= 6 * SP) best.time.push({ x: Math.round(e.x), d, rest: e.type === 'rest' });
+    });
+    for (const s of systems) s.time.sort((a, b) => a.x - b.x);
     thin.sort((a, b) => a - b);
     const barW = Math.max(2, thin.length ? thin[thin.length >> 1] : Math.round(0.18 * SP));
     // 오선을 걷어 낸 짙기 그림(bare, 0~255): 장을 그릴 때 기호는 여기서 가져오고 오선은 새로 긋는다.
@@ -740,6 +751,19 @@
     const hasRest = (s, a, b) => s.rests.some(q => q[1] >= a && q[0] <= b);
     const barIn = (t, a, b) => t.bars.slice(0, -1).some(i => bars[i].x1 >= a && bars[i].x1 <= b);
     const pen = new Float32Array(N + 1);
+    // 단 s에서 가로 a(앞 글자) 둘레의 음부터 b(다음 글자) 둘레의 음 앞까지의 길이 합(박). 읽은 길이가 없으면 0
+    // 글자 자리와 음표 머리는 한 칸쯤 어긋날 수 있으므로, 앞 글자에 가장 가까운 음(쉼표가 아닌)부터 다음 글자에 가장 가까운 음 앞까지 더한다
+    const nearOn = (tl, x) => { let k = -1, d = 1.6 * SP; tl.forEach((q, i) => { if (!q.rest && Math.abs(q.x - x) < d) { d = Math.abs(q.x - x); k = i; } }); return k; };
+    const longHold = (s, a, b) => {
+      const tl = s.time || [], i = nearOn(tl, a);
+      if (i < 0) return 0;
+      let j = b === Infinity ? tl.length : nearOn(tl, b);
+      if (j < 0) j = tl.findIndex(q => q.x >= b - 0.6 * SP);
+      if (j < 0) j = tl.length;
+      let sum = 0;
+      for (let k = i; k < j; k++) sum += tl[k].d;
+      return sum;
+    };
     // 구절 사이로 볼 만큼 넓은 틈: 그 줄의 보통 틈의 세 배는 되어야 한다
     const far = row => Math.max(2.6 * SP, 3 * row.gap);
     for (let c = 1; c < N; c++) {
@@ -755,6 +779,11 @@
         const dash = R.row.filter(d => d.dash && d.a >= from && d.b < R.blob.a).pop(), lead = dash && R.blob.a - dash.b - 1 <= 1.2 * model.em;
         const before = lead ? 0 : R.blob.a - from;
         pen[c] = !joined || after >= far(L.row) || before >= far(R.row) ? 0 : lead ? 0.9 : 0.3;
+        // 이어지는 단 사이라도 앞 단 끝 글자의 음이 짧으면(1.5박 미만, 다음 구절을 여는 못갖춘 음 따위) 구절 중간이다
+        if (joined && pen[c] < 0.6) {
+          const ls = systems[L.sys], sung = longHold(ls, L.x, Infinity), rs = systems[R.sys], rest = (rs.time || []).some(q => q.rest && q.x < R.x);
+          if ((ls.time || []).length && sung > 0 && sung < 1.5 && !rest) pen[c] = 0.6;
+        }
         continue;
       }
       if (L.blob === R.blob) { pen[c] = 1.6; continue; }
@@ -770,6 +799,11 @@
       pen[c] = w >= far(L.row) || (w >= 1.5 * SP && hasRest(s, a, b)) ? 0 : barIn(t, L.blob.b + 1 - 0.5 * SP, R.blob.a - 1 + 0.5 * SP) ? 0.3 : w >= Math.max(1.2 * SP, 1.5 * L.row.gap) ? 0.6 : 1.2;
       // 붙임표로 이어진 틈은 낱말 중간(늘어지는 음)일 때가 많다
       if (held && pen[c] > 0) pen[c] = Math.max(pen[c], 0.9);
+      // 앞 글자의 음부터 다음 글자의 음 앞까지 부르는 길이가 점4분음표(1.5박) 이상이거나 사이에 쉼표가 있으면 노래가 쉬어 가는 자리다
+      // 거꾸로, 가사가 넓게 비었어도 앞 글자의 음이 짧고(1.5박 미만) 사이에 쉼표가 없으면 구절 중간이다(마디줄·못갖춘마디 앞의 빈자리)
+      const sung = longHold(s, L.x, R.x), rest = (s.time || []).some(q => q.rest && q.x > L.x && q.x < R.x);
+      if (sung >= 1.5 || rest) pen[c] = 0;
+      else if (sung > 0) pen[c] = Math.max(pen[c], 0.8);
     }
     return { slots, range, pen };
   }

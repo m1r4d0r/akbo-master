@@ -74,6 +74,17 @@ console.log('→ 키', (await page.getAttribute('.m-nt.on', 'data-id')) !== befo
   const after2 = await page.getAttribute('.m-nt.on', 'data-id');
   console.log('장 위 음 누르기', ring && after2 && after2 !== before2 && (await page.locator('#out .e-sel').count()) > 0 ? '통과' : '실패', before2, '→', after2);
 }
+// 붉은 칸을 누르면 그 마디의 첫 음을 고른다
+{
+  const box = page.locator('#out .bad').first();
+  if (await box.count()) {
+    await box.scrollIntoViewIfNeeded(); await page.waitForTimeout(300);
+    const n = await box.getAttribute('data-n'), r = await box.boundingBox();
+    await page.mouse.click(r.x + r.width / 2, r.y + 4); await page.waitForTimeout(400);
+    const info = await page.textContent('#lens .lens-info');
+    console.log('붉은 칸 누르기', info.startsWith(n + '째 마디') ? '통과' : '실패', n, info.split(' · ')[0]);
+  }
+}
 await page.keyboard.press('Escape'); await page.waitForTimeout(200);
 console.log('Esc', !(await page.locator('#lens').isVisible()) ? '통과' : '실패');
 await page.click('#tgEngrave'); await page.waitForTimeout(1200);

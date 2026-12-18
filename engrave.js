@@ -475,7 +475,8 @@
       let sung = false;
       for (const q of all) {
         const e = q.e;
-        if (e.rest) continue;
+        // 쉼표를 지나면 앞 글자를 늘여 부를 수 없다(쉼표 뒤의 못갖춘 음에는 줄표를 두지 않는다)
+        if (e.rest) { sung = false; continue; }
         const s = lyricsOf(ln, e)[r];
         // 붙임줄로 이어 받는 음은 글자를 짝지어 둔 때만 쓴다(줄표도 두지 않는다)
         if (e.tiedIn && !s) continue;

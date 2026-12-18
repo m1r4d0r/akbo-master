@@ -416,7 +416,10 @@
     const x = (e.clientX - r.left) / r.width * OUT_W, y = (e.clientY - r.top) / r.height * OUT_H;
     let best = null, bd = Infinity;
     for (const q of SheetEngrave.spots(st.score, st.plan, p)) { const d = Math.hypot((q.x - x) / q.sp, (q.y - y) / q.sp); if (d < bd) { bd = d; best = q; } }
-    if (best && bd <= 2) choose(best.id, true);
+    if (best && bd <= 2) { choose(best.id, true); return; }
+    // 붉은 칸의 빈 곳을 누르면 그 마디의 첫 음을 고른다
+    const bad = e.target.closest('.bad');
+    if (bad) { const q = heads().find(z => String(z.n) === bad.dataset.n && !z.del); if (q) choose(q.id, true); }
   });
   // 점 끌기: 원본 위 점이나 창 안의 고른 음을 위아래로 끌면 반 칸마다 한 음씩
   let nd = null;
@@ -659,7 +662,7 @@
     if (st.plan.engraved) {
       for (const q of st.plan.pages[p].boxes) {
         const el = document.createElement('i');
-        el.className = 'bad'; el.title = `${q.n}째 마디: 박자가 맞지 않습니다`;
+        el.className = 'bad'; el.dataset.n = q.n; el.title = `${q.n}째 마디: 박자가 맞지 않습니다(누르면 이 마디의 첫 음을 고릅니다)`;
         el.style.cssText = `left:${100 * q.x / OUT_W}%;top:${100 * q.y / OUT_H}%;width:${100 * q.w / OUT_W}%;height:${100 * q.h / OUT_H}%`;
         pic.append(el);
       }
