@@ -802,8 +802,11 @@
       // 앞 글자의 음부터 다음 글자의 음 앞까지 부르는 길이가 점4분음표(1.5박) 이상이거나 사이에 쉼표가 있으면 노래가 쉬어 가는 자리다
       // 거꾸로, 가사가 넓게 비었어도 앞 글자의 음이 짧고(1.5박 미만) 사이에 쉼표가 없으면 구절 중간이다(마디줄·못갖춘마디 앞의 빈자리)
       const sung = longHold(s, L.x, R.x), rest = (s.time || []).some(q => q.rest && q.x > L.x && q.x < R.x);
+      // 1박을 부르는 음 뒤는 글자가 붙어 있어도 쉬어 갈 수 있는 자리(0.4~0.5), 그보다 짧을수록 구절 중간이다(점8분 0.6, 더 짧으면 0.8).
+      // 붙임표로 늘인 음 뒤는 낱말 중간이다
       if (sung >= 1.5 || rest) pen[c] = 0;
-      else if (sung > 0) pen[c] = Math.max(pen[c], 0.8);
+      else if (sung >= 1 && !held) pen[c] = Math.min(Math.max(pen[c], 0.4), 0.5);
+      else if (sung > 0) pen[c] = Math.max(pen[c], sung >= 1 ? 0.4 : sung >= 0.75 ? 0.6 : 0.8, held ? 0.9 : 0);
     }
     return { slots, range, pen };
   }
@@ -1841,6 +1844,20 @@
       }
       for (let c = b; c > a; c = from[c - a]) if (from[c - a] > a) start[from[c - a]] = 1;
       a = b;
+    }
+    // 줄 끝 다듬기: 줄을 바꾸는 자리를 앞뒤 두 글자 안에서 끊는 값이 뚜렷이 낮은 곳(노래가 쉬어 가는 자리)으로 옮긴다.
+    // 줄 길이를 고르게 하려다 구절 하나 앞뒤에서 끊긴 줄을 바로잡는다. 옮긴 뒤의 두 줄이 모두 한 줄에 들어갈 때만
+    for (let c = 1; c < N; c++) {
+      if (!start[c] || hard[c]) continue;
+      let p = c - 1; while (p > 0 && !start[p]) p--;
+      let q = c + 1; while (q < N && !start[q]) q++;
+      let best = c;
+      for (let d = -2; d <= 2; d++) {
+        const t = c + d;
+        if (t <= p || t >= q || hard[t]) continue;
+        if (pen[t] + 0.45 < pen[best] && fits(p, t) && fits(t, q)) best = t;
+      }
+      if (best !== c) { start[c] = 0; start[best] = 1; if (best > c) c = best; }
     }
     let text = write();
     for (let round = 0; round < 16; round++) {
