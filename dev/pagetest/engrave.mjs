@@ -24,6 +24,13 @@ const t0 = Date.now();
 if (process.env.MODE !== 'cut') await page.click('#tgEngrave');
 await page.waitForFunction(() => document.querySelector('#out .slide') && !document.getElementById('save').disabled, null, { timeout: 30000 });
 await page.waitForTimeout(1500);
+// KEY=3처럼 주면 조표 고르기 칸에서 그 조표를 고른다(작은 악보에서 조표를 못 읽은 경우 시험)
+if (process.env.KEY != null && process.env.MODE !== 'cut') {
+  if (await page.isHidden('#engKey')) errs.push('조표 고르기 칸이 보이지 않음');
+  await page.selectOption('#engKey', process.env.KEY);
+  await page.waitForTimeout(1500);
+  console.log('  조표', await page.inputValue('#engKey'), await page.textContent('#msg'));
+}
 const info = await page.evaluate(() => ({ n: document.querySelectorAll('#out .slide').length, bad: document.querySelectorAll('#out .bad').length, msg: document.getElementById('msg').textContent, sp: window.__sp }));
 console.log(JSON.stringify(info), (Date.now() - t0) + 'ms');
 const n = info.n;

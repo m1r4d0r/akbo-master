@@ -194,6 +194,18 @@
     }
     derive(score);
   }
+  // 조표를 바꾼다(작은 악보에서 조표를 못 읽었을 때 사람이 고른다). 앞 조표대로였던 음(임시표 없이 읽은 음)은 새 조표를 따르고,
+  // 원본에 임시표가 붙어 앞 조표와 달랐던 음은 그대로 둔다. 처음 읽은 값(alt0)을 바꾸므로 고친 음(edits)은 apply로 다시 입힌다
+  function setKey(score, f) {
+    if (f === score.fifths) return;
+    const old = score.kalt, now = keyAlter(f);
+    for (const b of score.src) for (const e of b.all) for (const h of e.heads) {
+      if (h.alt0 === old[mod7(h.s0)]) h.alt0 = now[mod7(h.s0)];
+      h.alt = h.alt0;
+    }
+    score.fifths = f; score.kalt = now;
+    derive(score);
+  }
   // 고친 것이 처음 읽은 것과 달라졌는지
   const edited = e => e.del !== e.del0 || e.d !== e.d0 || e.tie !== e.tie0 || e.heads.some(h => h.s !== h.s0 || h.alt !== h.alt0);
 
@@ -242,12 +254,18 @@
     const fifths = Math.abs(score.fifths), top = topStep(score.clef), first = ln.first;
     const prefix = 0.8 + 2.6 + (fifths ? 0.4 + 0.95 * fifths : 0) + (first ? 2.4 : 0.6);
     let fixed = prefix, flex = 0;
+    // 마디 폭은 가사와 음표 수를 따른다: 글자가 달린 음은 글자 폭만큼, 글자 없이 늘여 부르는 음·쉼표는 좁게(길이가 길어도 조금만 넓게).
+    // 가사가 없는 줄(연주 줄)은 음 길이대로 둔다. 줄 끝에 붙인 긴 음 마디(ln.tail)는 음표 하나 자리만 주고 늘이지 않는다
+    const sung = ln.frags.some(g => g.ev.some(e => lyricsOf(ln, e).some(Boolean)));
     const bars = ln.frags.map(({ b, ev: list, start, end }) => {
       const sig = start && b.timeSig && !(first && b === ln.frags[0].b);
-      const lead = start ? 1.2 + (b.repStart ? 1.2 : 0) + (sig ? 2.6 : 0) : 0.6, tail = end ? 0.5 + (b.repEnd ? 1.3 : b.final ? 0.6 : 0) : 0.6;
+      const tailOnly = ln.tail && list.every(e => ln.tail.has(e));
+      const lead = start ? (tailOnly ? 0.6 : 1.2) + (b.repStart ? 1.2 : 0) + (sig ? 2.6 : 0) : 0.6, tail = end ? 0.5 + (b.repEnd ? 1.3 : b.final ? 0.6 : 0) : 0.6;
       const ev = list.map(e => {
         const acc = e.heads.some(h => h.show != null) ? 1.2 : 0;
-        const nat = 1.25 + 2.1 * Math.sqrt(Math.min(e.d, 4));
+        const lyr = lyricsOf(ln, e).some(Boolean);
+        if (ln.tail && ln.tail.has(e)) { const w = 1.9 + e.dots * 0.7; fixed += acc + w; return { e, acc, w, fixed: true }; }
+        const nat = !sung || lyr ? 1.25 + 2.1 * Math.sqrt(Math.min(e.d, 4)) : 1.5 + 0.8 * Math.sqrt(Math.min(e.d, 4));
         let need = 1.6 + e.dots * 0.6;
         for (const s of lyricsOf(ln, e)) if (s) need = Math.max(need, width(s) * F + 0.55);
         const w = Math.max(nat, need);
@@ -315,7 +333,7 @@
         const bars = l.bars.map(B => {
           const x0 = x;
           x += B.lead * sp;
-          const ev = B.ev.map(E => { x += E.acc * sp; const hx = x + 0.65 * sp; x += E.w * k * sp; return { e: E.e, hx }; });
+          const ev = B.ev.map(E => { x += E.acc * sp; const hx = x + 0.65 * sp; x += E.w * (E.fixed ? 1 : k) * sp; return { e: E.e, hx, tail: !!E.fixed }; });
           x += B.tail * sp;
           if (!B.b.ok) boxes.push({ n: B.b.n, x: x0, y: y0 - 1.6 * sp, w: x - x0, h: 7.2 * sp });
           return { b: B.b, x0, x1: x, ev, start: B.start, end: B.end, sig: B.sig };
@@ -336,7 +354,7 @@
   // 대본 글자(tokens, 원본에서 짝지은 음표 자리 x)를 그 구간의 음표에 차례를 지키며 놓는다
   function scriptLines(score, cp) {
     const bySys = new Map(score.lines.map(l => [l.sys, l])), firstEv = score.bars[0] && score.bars[0].ev[0];
-    return cp.slides.map(sl => sl.map(cl => {
+    const out = cp.slides.map(sl => sl.map(cl => {
       const frags = [], lyr = new Map();
       cl.segs.forEach((g, gi) => {
         const line = bySys.get(g.sys);
@@ -371,6 +389,29 @@
       });
       return { frags, rows: 1, lyr, first: frags.length > 0 && frags[0].ev[0] === firstEv };
     }));
+    // 줄 끝 글자 뒤의 가사 없는 음(길게 끄는 음, 쉼표: 예수 만물의 주—)은 어느 줄에도 들지 않아 빠진다.
+    // 같은 단에서 다음 줄의 음이 나오기 전까지(두 마디까지)를 그 줄 끝에 붙이고, 음표 하나 들어갈 자리만 준다(ln.tail)
+    const seq = new Map(score.lines.map(l => [l.sys, l.bars.flatMap(sb => sb.parts).flatMap(b => b.ev.map(e => ({ b, e })))]));
+    const where = new Map();
+    for (const [sys, list] of seq) list.forEach((q, i) => where.set(q.e, { sys, i }));
+    const used = new Set();
+    for (const sl of out) for (const ln of sl) for (const g of ln.frags) for (const e of g.ev) used.add(e);
+    for (const sl of out) for (const ln of sl) {
+      ln.tail = new Set();
+      const g = ln.frags[ln.frags.length - 1], last = g && g.ev[g.ev.length - 1], at = last && where.get(last);
+      if (!at) continue;
+      const list = seq.get(at.sys), bars = new Set();
+      for (let k = at.i + 1; k < list.length && !used.has(list[k].e); k++) {
+        const { b, e } = list[k];
+        if (b !== g.b) bars.add(b);
+        if (bars.size > 2) break;
+        let fr = ln.frags[ln.frags.length - 1];
+        if (fr.b !== b) { fr = { b, ev: [], start: e === b.ev[0], end: false }; ln.frags.push(fr); }
+        fr.ev.push(e); fr.end = e === b.ev[b.ev.length - 1];
+        ln.tail.add(e); used.add(e);
+      }
+    }
+    return out;
   }
 
   // 장의 지문: 그리는 것이 같으면 같은 글. 음 하나를 고쳤을 때 달라진 장만 다시 그리는 데 쓴다
@@ -492,8 +533,8 @@
         // 붙임줄로 이어 받는 음은 글자를 짝지어 둔 때만 쓴다(줄표도 두지 않는다)
         if (e.tiedIn && !s) continue;
         if (s) { c.fillText(s, q.hx, y); sung = true; }
-        // 앞 글자를 늘여 부르는 음: 짧은 줄표
-        else if (sung) { const fs = pl.F * sp; c.fillRect(q.hx - 0.28 * fs, y - 0.36 * fs, 0.56 * fs, Math.max(2, 0.07 * fs)); }
+        // 앞 글자를 늘여 부르는 음: 짧은 줄표(줄 끝에 좁게 붙인 긴 음 마디에는 두지 않는다)
+        else if (sung && !q.tail) { const fs = pl.F * sp; c.fillRect(q.hx - 0.28 * fs, y - 0.36 * fs, 0.56 * fs, Math.max(2, 0.07 * fs)); }
       }
     }
   }
@@ -653,7 +694,7 @@
     }
   }
 
-  const SheetEngrave = { build, plan, render, apply, heads, spots, pageKey, shape, align };
+  const SheetEngrave = { build, plan, render, apply, setKey, heads, spots, pageKey, shape, align };
   if (typeof module !== 'undefined' && module.exports) module.exports = SheetEngrave;
   else root.SheetEngrave = SheetEngrave;
 })(typeof self !== 'undefined' ? self : this);

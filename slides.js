@@ -9,7 +9,7 @@
   // pins: 사람이 잡아 준 구간(줄 이름표 → { from, to }), sel: 고른 줄의 이름표, pick: 구간을 잡는 중에 먼저 누른 글자 자리,
   // cap: 쪽이 많아 뒤쪽을 읽지 않았을 때 그 알림,
   // staff: 오선 크기(1이 가장 큰 것, 가사 글자의 크기는 따라 줄지 않는다), shift: 줄 전체를 위아래로 옮긴 만큼(1080 높이에서의 화소, 아래가 +)
-  const st = { reading: null, model: null, lines: 2, lyric: 1.6, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '', engrave: false, R: null, score: null, edits: new Map(), hist: [], nsel: null, keys: [] };
+  const st = { reading: null, model: null, lines: 2, lyric: 1.6, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '', engrave: false, R: null, score: null, edits: new Map(), hist: [], nsel: null, keys: [], keyFix: null };
   const say = t => { $('msg').textContent = t || ''; };
   // 시험 도구가 들여다볼 수 있게(주소에 ?debug가 있을 때만)
   if (/[?&]debug\b/.test(location.search)) self.__akbo = st;
@@ -70,7 +70,7 @@
     // 다른 악보를 열면 앞 악보의 제목과 가사는 지운다. 악보를 열기 전에 가사 칸에 붙여 넣은 가사는 그대로 둔다(그 가사대로 장을 만든다)
     if (st.model) { st.title = ''; $('titleIn').value = ''; }
     const keep = st.model ? '' : st.text;
-    st.model = model; st.R = R; st.edits = new Map(); st.hist = []; st.nsel = null; st.keys = []; st.cap = cap; st.text = keep; st.pins = {}; st.moves = {}; st.sel = null; st.pick = null; $('lyricIn').value = keep;
+    st.model = model; st.R = R; st.keyFix = null; st.edits = new Map(); st.hist = []; st.nsel = null; st.keys = []; st.cap = cap; st.text = keep; st.pins = {}; st.moves = {}; st.sel = null; st.pick = null; $('lyricIn').value = keep;
     drawPage();
     $('empty').hidden = true; $('stage').hidden = false;
     replan();
@@ -337,6 +337,7 @@
     box.textContent = '';
     $('engReset').hidden = !st.engrave;
     $('engReset').disabled = !st.edits.size;
+    keyBox();
     if (!st.engrave || !st.score) { $('lens').hidden = true; return; }
     const { W, H } = st.model;
     for (const q of heads()) {
@@ -498,6 +499,31 @@
     else if (ops[op]) ops[op](q);
   });
   $('engReset').onclick = resetEdits;
+  // 조표 고르기: 엔진이 읽은 조표가 틀렸으면(작은 악보에서 #·b이 뭉개져 못 읽은 것) 사람이 고른다. 조표를 따르던 음이 함께 바뀐다
+  const KEY_NAMES = ['C♭', 'G♭', 'D♭', 'A♭', 'E♭', 'B♭', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F♯', 'C♯'];
+  function keyBox() {
+    const box = $('engKey');
+    box.hidden = !st.engrave || !st.R;
+    if (box.hidden) return;
+    const read = st.R.fifths, cur = st.keyFix != null ? st.keyFix : read;
+    if (box.dataset.read !== String(read)) {
+      box.textContent = '';
+      for (let f = -7; f <= 7; f++) {
+        const o = document.createElement('option');
+        o.value = String(f);
+        o.textContent = '조표 ' + (f ? (f > 0 ? '♯' : '♭') + Math.abs(f) : '없음') + ' (' + KEY_NAMES[f + 7] + '장조)' + (f === read ? ' · 읽은 것' : '');
+        box.appendChild(o);
+      }
+      box.dataset.read = String(read);
+    }
+    box.value = String(cur);
+  }
+  $('engKey').onchange = e => {
+    const f = +e.target.value;
+    st.keyFix = st.R && f === st.R.fifths ? null : f;
+    replan();
+    say('조표를 ' + (f ? (f > 0 ? '♯' : '♭') + Math.abs(f) + '개' : '없음') + '로 바꿨습니다. 조표를 따르던 음이 함께 바뀝니다.');
+  };
   const DUR_KEY = { Digit1: 4, Digit2: 2, Digit4: 1, Digit8: 0.5, Digit6: 0.25, Numpad1: 4, Numpad2: 2, Numpad4: 1, Numpad8: 0.5, Numpad6: 0.25 };
   addEventListener('keydown', e => {
     if (!st.engrave || !st.score || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
@@ -624,6 +650,8 @@
     // 다시 그리기(시험): 엔진이 읽은 음표로 악보를 새로 그린다. 가사는 악보에서 읽은 글자를 쓴다
     if (st.engrave && st.R) {
       st.score = SheetEngrave.build(st.R, st.model, SheetCut);
+      // 사람이 고른 조표(작은 악보에서 조표를 못 읽었을 때)
+      if (st.keyFix != null) SheetEngrave.setKey(st.score, st.keyFix);
       SheetEngrave.apply(st.score, st.edits);
       const o = { lines: st.lines, staff: st.staff, lyric: st.lyric, face: LYRIC_FACE, measure, titled: !!st.title.trim(), shift: st.shift };
       // 가사 대본이 있으면 잘라 쓰기와 같은 방법으로 줄마다 원본의 구간을 찾고, 그 구간의 음표를 한 줄로 그려 대본 글자를 놓는다

@@ -26,6 +26,8 @@
 .title-in:focus { outline: none; border-bottom-color: var(--accent); }
 /* 바탕색(흰색·검은색): 글자 없이 색으로 고른다. 미리보기와 받는 PPT의 바탕이 함께 바뀐다 */
 .swatches { display: flex; gap: 6px; margin-left: 6px; align-items: center; }
+.view select { height: 34px; padding: 0 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; }
+.view select[hidden] { display: none; }
 .view .swatches button {
   width: 26px; min-height: 26px; padding: 0;
   border-radius: 50%;
