@@ -9,8 +9,10 @@
   // pins: 사람이 잡아 준 구간(줄 이름표 → { from, to }), sel: 고른 줄의 이름표, pick: 구간을 잡는 중에 먼저 누른 글자 자리,
   // cap: 쪽이 많아 뒤쪽을 읽지 않았을 때 그 알림,
   // staff: 오선 크기(1이 가장 큰 것, 가사 글자의 크기는 따라 줄지 않는다), shift: 줄 전체를 위아래로 옮긴 만큼(1080 높이에서의 화소, 아래가 +)
-  const st = { reading: null, model: null, lines: 2, lyric: 1.6, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '', engrave: false, R: null, score: null, edits: new Map(), nsel: null };
+  const st = { reading: null, model: null, lines: 2, lyric: 1.6, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '', engrave: false, R: null, score: null, edits: new Map(), hist: [], nsel: null, keys: [] };
   const say = t => { $('msg').textContent = t || ''; };
+  // 시험 도구가 들여다볼 수 있게(주소에 ?debug가 있을 때만)
+  if (/[?&]debug\b/.test(location.search)) self.__akbo = st;
   const HINT = '가사 칸의 한 줄이 악보 한 줄, 빈 줄이 장을 바꾸는 자리입니다. 줄을 고르면 원본에 그 구간이 보입니다.';
   const hint = () => st.cap + HINT;
   const HINT_SPAN = '양 끝을 끌거나, 원본에서 이 줄의 첫 글자와 끝 글자를 차례로 눌러 구간을 고칩니다.';
@@ -48,6 +50,8 @@
     if (R._A.P.sp0 < SR_BELOW && img.width * img.height <= SR_MAX) {
       const secs = Math.max(5, Math.round(img.width * img.height / 20000));
       say(`작은 악보라 또렷하게 키워서 읽습니다. ${secs}초쯤 걸립니다.`);
+      // 키우는 동안 가사 글자 인식 모델을 미리 띄워 둔다
+      if (self.SheetLyrics && SheetLyrics.warm) SheetLyrics.warm();
       const big = await sharpen(img, (i, n) => say(`작은 악보라 또렷하게 키워서 읽습니다. ${i}/${n}`));
       if (big) {
         say('악보를 다시 읽는 중입니다.');
@@ -62,7 +66,7 @@
     // 다른 악보를 열면 앞 악보의 제목과 가사는 지운다. 악보를 열기 전에 가사 칸에 붙여 넣은 가사는 그대로 둔다(그 가사대로 장을 만든다)
     if (st.model) { st.title = ''; $('titleIn').value = ''; }
     const keep = st.model ? '' : st.text;
-    st.model = model; st.R = R; st.edits = new Map(); st.nsel = null; st.cap = cap; st.text = keep; st.pins = {}; st.moves = {}; st.sel = null; st.pick = null; $('lyricIn').value = keep;
+    st.model = model; st.R = R; st.edits = new Map(); st.hist = []; st.nsel = null; st.keys = []; st.cap = cap; st.text = keep; st.pins = {}; st.moves = {}; st.sel = null; st.pick = null; $('lyricIn').value = keep;
     drawPage();
     $('empty').hidden = true; $('stage').hidden = false;
     replan();
@@ -248,58 +252,210 @@
     say(HINT_SPAN);
   });
   /* ---------- 다시 그리기: 읽은 음을 원본 위에 겹쳐 보고 고치기 ---------- */
-  // 머리마다 점을 놓는다(파랑 읽은 그대로, 초록 고친 것, 빨강 박자가 맞지 않는 마디의 것). 점이 원본의 머리와 어긋나 있으면 잘못 읽은 음이다.
-  // 점을 위아래로 끌거나, 눌러 고른 뒤 ↑↓ 키로 한 음씩 옮긴다. 두 번 누르면 처음 읽은 높이로 돌아간다. 옮긴 음은 조표대로의 음이 된다
+  // 머리마다 점을 놓는다(파랑 읽은 그대로, 초록 고친 것, 빨강 박자가 맞지 않는 마디의 것, 흐린 회색 지운 것). 점이 원본의 머리와 어긋나 있으면 잘못 읽은 음이다.
+  // 점을 누르면 그 자리를 키운 창(lens)이 뜬다. 키는 미리 듣기와 같다: ↑↓ 높이, Shift+↑↓ 올림·내림, ←→ 앞뒤 음, 1·2·4·8·6 길이, . 점, T 붙임줄,
+  // Delete 지우기(한 번 더 누르면 살리기), Ctrl+Z 되돌리기, Esc 닫기. 점을 위아래로 끌어도 된다. 두 번 누르면 그 음을 처음 읽은 대로 되돌린다
+  // 고친 것은 st.edits(음 id → { del, d, tie, h: { 머리 번호: { s, alt } } })에, 되돌리기 이력은 st.hist에 둔다
+  const SYL7 = ['도', '레', '미', '파', '솔', '라', '시'], LETTER = ['C', 'D', 'E', 'F', 'G', 'A', 'B'], SEMI7 = [0, 2, 4, 5, 7, 9, 11];
+  const mod7 = n => ((n % 7) + 7) % 7;
+  const DUR_NAME = { 4: '온음표', 2: '2분음표', 1: '4분음표', 0.5: '8분음표', 0.25: '16분음표', 0.125: '32분음표' };
+  const durName = d => { for (const b of [4, 2, 1, 0.5, 0.25, 0.125]) { if (Math.abs(d - b) < 1e-6) return DUR_NAME[b]; if (Math.abs(d - 1.5 * b) < 1e-6) return '점' + DUR_NAME[b]; } return `길이 ${d}`; };
+  const accText = a => (a > 0 ? '♯'.repeat(a) : a < 0 ? '♭'.repeat(-a) : '');
+  function pitchName(q) {
+    if (q.rest) return '쉼표';
+    const f = st.score.fifths, tonic = mod7(f * 4), kalt = st.score.kalt[mod7(q.s)];
+    const rel = mod7(q.s - tonic), oct = 4 + Math.floor(q.s / 7);
+    return `${SYL7[rel]}${accText(q.alt - kalt)} (${LETTER[mod7(q.s)]}${accText(q.alt)}${oct})`;
+  }
+  let audioCtx = null;
+  function tone(q) {
+    if (!q || q.rest || q.s == null) return;
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      const midi = 60 + SEMI7[mod7(q.s)] + 12 * Math.floor(q.s / 7) + (q.alt || 0), t = audioCtx.currentTime;
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = 'triangle'; o.frequency.value = 440 * Math.pow(2, (midi - 69) / 12);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.45);
+      o.connect(g).connect(audioCtx.destination); o.start(t); o.stop(t + 0.5);
+    } catch (e) { /* 소리를 낼 수 없는 곳 */ }
+  }
+  const heads = () => (st.score ? SheetEngrave.heads(st.score) : []);
+  const headOf = id => heads().find(q => q.id === id) || null;
+  // 고치기: fn(E 그 음의 고친 것)으로 바꾸고, 이력에 남기고, 다시 짠다. 처음 읽은 것과 같아진 음은 지운다
+  function edit(q, fn) {
+    if (!q) return;
+    st.hist.push(JSON.stringify([...st.edits]));
+    if (st.hist.length > 300) st.hist.shift();
+    const E = JSON.parse(JSON.stringify(st.edits.get(q.ev) || {}));
+    fn(E);
+    if (E.h) for (const k of Object.keys(E.h)) if (!Object.keys(E.h[k]).length) delete E.h[k];
+    if (E.h && !Object.keys(E.h).length) delete E.h;
+    if (Object.keys(E).length) st.edits.set(q.ev, E); else st.edits.delete(q.ev);
+    replan();
+    // 같은 음이 남아 있으면(지운 음도) 고른 채로 두고 소리를 낸다
+    const now = headOf(q.id);
+    if (now) { st.nsel = now.id; tone(now); }
+    paintNotes();
+  }
+  const headEdit = (E, q) => { E.h = E.h || {}; return (E.h[q.k] = E.h[q.k] || {}); };
+  const ops = {
+    pitch: (q, d) => edit(q, E => { if (q.rest) return; const H = headEdit(E, q); H.s = q.s + d; delete H.alt; }),
+    acc: (q, d) => edit(q, E => { if (q.rest) return; const H = headEdit(E, q); H.s = q.s; H.alt = Math.max(-2, Math.min(2, q.alt + d)); }),
+    dur: (q, base) => edit(q, E => { E.d = base; }),
+    dot: q => edit(q, E => { const b = [4, 2, 1, 0.5, 0.25, 0.125].find(x => Math.abs(q.d - x) < 1e-6 || Math.abs(q.d - 1.5 * x) < 1e-6) || q.d; E.d = Math.abs(q.d - b) < 1e-6 ? b * 1.5 : b; }),
+    tie: q => edit(q, E => { E.tie = !q.tie; }),
+    del: q => edit(q, E => { E.del = !q.del; }),
+    revert: q => { if (!st.edits.has(q.ev)) return; st.hist.push(JSON.stringify([...st.edits])); st.edits.delete(q.ev); replan(); const now = headOf(q.id); if (now) { st.nsel = now.id; tone(now); } paintNotes(); }
+  };
+  function undoEdit() {
+    if (!st.hist.length) return;
+    st.edits = new Map(JSON.parse(st.hist.pop()));
+    replan(); paintNotes();
+  }
+  function resetEdits() {
+    if (!st.edits.size) return;
+    st.hist.push(JSON.stringify([...st.edits]));
+    st.edits = new Map();
+    replan(); paintNotes();
+    say('고친 음을 모두 처음 읽은 대로 되돌렸습니다. Ctrl+Z로 다시 살릴 수 있습니다.');
+  }
   function paintNotes() {
     const box = $('notes');
     box.textContent = '';
-    if (!st.engrave || !st.score) return;
+    $('engReset').hidden = !st.engrave;
+    $('engReset').disabled = !st.edits.size;
+    if (!st.engrave || !st.score) { $('lens').hidden = true; return; }
     const { W, H } = st.model;
-    for (const q of SheetEngrave.heads(st.score)) {
+    for (const q of heads()) {
       const el = document.createElement('i');
-      el.className = 'm-nt' + (q.s !== q.s0 ? ' ed' : '') + (q.ok ? '' : ' bad') + (q.id === st.nsel ? ' on' : '');
+      el.className = 'm-nt' + (q.rest ? ' rest' : '') + (q.del ? ' del' : q.ed ? ' ed' : q.ok ? '' : ' bad') + (q.id === st.nsel ? ' on' : '');
       el.dataset.id = q.id;
-      el.title = q.s !== q.s0 ? '고친 음(두 번 누르면 되돌립니다)' : '읽은 음: 위아래로 끌어 고칩니다';
       el.style.cssText = `left:${pct(q.x, W)};top:${pct(q.y, H)};width:${pct(1.5 * q.sp, W)};height:${pct(1.1 * q.sp, H)}`;
       box.append(el);
     }
+    showLens();
   }
-  const headOf = id => (st.score ? SheetEngrave.heads(st.score).find(q => q.id === id) : null);
-  function setStep(id, s) {
-    const q = headOf(id);
-    if (!q) return;
-    if (s === q.s0) st.edits.delete(id); else st.edits.set(id, s);
+  // 고른 음 둘레를 키운 창: 원본 그림과 겹친 점, 음 이름과 길이, 고치는 단추
+  function showLens() {
+    const lens = $('lens'), q = st.nsel && headOf(st.nsel);
+    if (!q) { lens.hidden = true; return; }
+    lens.hidden = false;
+    const { W, H, g0 } = st.model, sp = q.sp, stage = $('stage');
+    const x0 = Math.max(0, Math.round(q.x - 8 * sp)), x1 = Math.min(W - 1, Math.round(q.x + 8 * sp));
+    const y0 = Math.max(0, Math.round(q.top - 4.5 * sp)), y1 = Math.min(H - 1, Math.round(q.top + 8.5 * sp));
+    const w = x1 - x0 + 1, h = y1 - y0 + 1;
+    const cssW = Math.min(360, stage.clientWidth - 8), k = cssW / w, cssH = Math.round(h * k), dpr = window.devicePixelRatio || 1;
+    const cv = lens.querySelector('canvas');
+    cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr); cv.style.width = cssW + 'px'; cv.style.height = cssH + 'px';
+    const src = new ImageData(w, h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = g0[(y0 + y) * W + x0 + x], o = (y * w + x) * 4; src.data[o] = src.data[o + 1] = src.data[o + 2] = v; src.data[o + 3] = 255; }
+    const tmp = document.createElement('canvas'); tmp.width = w; tmp.height = h; tmp.getContext('2d').putImageData(src, 0, 0);
+    const c = cv.getContext('2d');
+    c.setTransform(dpr * k, 0, 0, dpr * k, -x0 * dpr * k, -y0 * dpr * k);
+    c.imageSmoothingQuality = 'high';
+    c.drawImage(tmp, x0, y0);
+    // 겹친 점: 고른 음은 굵은 고리와 오선 높이 눈금
+    for (const p of heads()) {
+      if (p.x < x0 - sp || p.x > x1 + sp || p.y < y0 - sp || p.y > y1 + sp) continue;
+      const on = p.id === q.id, col = p.del ? '#868e96' : p.ed ? '#2b8a3e' : p.ok ? '#1c7ed6' : '#e5484d';
+      // 원본의 머리가 보이도록 속은 비우고 고리만 그린다(고른 음은 조금 크고 굵게)
+      const r = on ? 1.15 : 0.95;
+      c.beginPath(); c.ellipse(p.x, p.y, r * 0.8 * sp, r * 0.62 * sp, 0, 0, 7);
+      c.lineWidth = (on ? 3 : 1.6) / k; c.strokeStyle = col; c.stroke();
+      if (p.del) { c.beginPath(); c.moveTo(p.x - 0.6 * sp, p.y - 0.6 * sp); c.lineTo(p.x + 0.6 * sp, p.y + 0.6 * sp); c.moveTo(p.x + 0.6 * sp, p.y - 0.6 * sp); c.lineTo(p.x - 0.6 * sp, p.y + 0.6 * sp); c.stroke(); }
+    }
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    lens.dataset.k = k; lens.dataset.x0 = x0; lens.dataset.y0 = y0;
+    const bar = st.score.bars.find(b => b.n === q.n);
+    lens.querySelector('.lens-info').textContent = `${q.n}째 마디 · ${pitchName(q)} · ${durName(q.d)}${q.tie ? ' · 붙임줄' : ''}${q.del ? ' · 지운 음' : ''}${bar && !bar.ok ? ' · 박자가 맞지 않는 마디' : ''}`;
+    lens.querySelector('[data-op="del"]').textContent = q.del ? '살리기' : '지우기';
+    lens.querySelector('[data-op="revert"]').disabled = !st.edits.has(q.ev);
+    for (const b of lens.querySelectorAll('[data-dur]')) b.setAttribute('aria-pressed', String(Math.abs(+b.dataset.dur - q.d) < 1e-6 || Math.abs(1.5 * +b.dataset.dur - q.d) < 1e-6));
+    // 창의 자리: 그 음의 오선 아래(자리가 모자라면 위)
+    const sx = stage.clientWidth / W, sy = stage.clientHeight / H;
+    let left = q.x * sx - cssW / 2;
+    left = Math.max(4, Math.min(stage.clientWidth - cssW - 4, left));
+    const below = (q.top + 9 * sp) * sy, above = (q.top - 5 * sp) * sy - lens.offsetHeight;
+    lens.style.left = left + 'px';
+    lens.style.top = (below + lens.offsetHeight <= stage.clientHeight || above < 0 ? below : above) + 'px';
+  }
+  function choose(id) {
     st.nsel = id;
-    replan();
+    for (const o of $('notes').children) o.classList.toggle('on', o.dataset.id === id);
+    showLens();
+    tone(headOf(id));
   }
+  // 점 끌기: 원본 위 점이나 창 안의 고른 음을 위아래로 끌면 반 칸마다 한 음씩
   let nd = null;
+  function grab(e, q, el, unit) {
+    nd = { q, el, unit, y: e.clientY, d: 0 };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  }
   $('notes').addEventListener('pointerdown', e => {
     const el = e.target.closest('.m-nt'), q = el && headOf(el.dataset.id);
     if (!q) return;
-    // 원본 좌표 / 화면 화소
-    nd = { el, q, k: st.model.H / $('page').clientHeight, y: e.clientY, d: 0 };
-    el.setPointerCapture(e.pointerId);
-    e.preventDefault();
-    st.nsel = q.id;
-    for (const o of $('notes').children) o.classList.toggle('on', o === el);
+    if (st.nsel !== q.id) choose(q.id);
+    // 화면 화소당 원본 좌표 → 한 음(반 칸)이 몇 화소인지
+    grab(e, q, el, q.sp / 2 / (st.model.H / $('page').clientHeight));
   });
-  $('notes').addEventListener('pointermove', e => {
+  $('lens').querySelector('canvas').addEventListener('pointerdown', e => {
+    const lens = $('lens'), k = +lens.dataset.k, r = e.currentTarget.getBoundingClientRect();
+    const x = +lens.dataset.x0 + (e.clientX - r.left) / k, y = +lens.dataset.y0 + (e.clientY - r.top) / k;
+    // 누른 자리에서 가까운 점을 고른다
+    let best = null, bd = Infinity;
+    for (const p of heads()) { const d = Math.hypot((p.x - x) / p.sp, (p.y - y) / p.sp); if (d < bd) { bd = d; best = p; } }
+    if (!best || bd > 1.5) return;
+    if (best.id !== st.nsel) choose(best.id);
+    grab(e, best, null, best.sp / 2 * k);
+  });
+  const nMove = e => {
     if (!nd) return;
-    const d = Math.round(-(e.clientY - nd.y) * nd.k / (nd.q.sp / 2));
-    if (d === nd.d) return;
+    const d = Math.round(-(e.clientY - nd.y) / nd.unit);
+    if (d === nd.d || nd.q.rest) return;
     nd.d = d;
-    nd.el.style.transform = `translate(-50%, calc(-50% + ${-d * nd.q.sp / 2 / nd.k}px))`;
+    if (nd.el) nd.el.style.transform = `translate(-50%, calc(-50% + ${-d * nd.unit}px))`;
+    tone(Object.assign({}, nd.q, { s: nd.q.s + d, alt: st.score.kalt[mod7(nd.q.s + d)] }));
+  };
+  const nDrop = () => { if (!nd) return; const { q, d } = nd; nd = null; if (d) ops.pitch(q, d); };
+  for (const el of [$('notes'), $('lens').querySelector('canvas')]) {
+    el.addEventListener('pointermove', nMove);
+    el.addEventListener('pointerup', nDrop);
+    el.addEventListener('pointercancel', nDrop);
+  }
+  // 두 번 누르기: 누를 때 점 층이 포인터를 잡으므로 이벤트의 대상은 점이 아닐 수 있다. 고른 음을 되돌린다
+  $('notes').addEventListener('dblclick', () => { const q = st.nsel && headOf(st.nsel); if (q) ops.revert(q); });
+  $('lens').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    const q = st.nsel && headOf(st.nsel);
+    if (!b || !q) return;
+    const op = b.dataset.op;
+    if (b.dataset.dur) ops.dur(q, +b.dataset.dur);
+    else if (op === 'up') ops.pitch(q, 1);
+    else if (op === 'down') ops.pitch(q, -1);
+    else if (op === 'sharp') ops.acc(q, 1);
+    else if (op === 'flat') ops.acc(q, -1);
+    else if (op === 'close') { st.nsel = null; paintNotes(); }
+    else if (ops[op]) ops[op](q);
   });
-  const notesUp = () => { if (!nd) return; const { q, d } = nd; nd = null; if (d) setStep(q.id, q.s + d); };
-  $('notes').addEventListener('pointerup', notesUp);
-  $('notes').addEventListener('pointercancel', notesUp);
-  $('notes').addEventListener('dblclick', e => { const el = e.target.closest('.m-nt'), q = el && headOf(el.dataset.id); if (q && q.s !== q.s0) setStep(q.id, q.s0); });
+  $('engReset').onclick = resetEdits;
+  const DUR_KEY = { Digit1: 4, Digit2: 2, Digit4: 1, Digit8: 0.5, Digit6: 0.25, Numpad1: 4, Numpad2: 2, Numpad4: 1, Numpad8: 0.5, Numpad6: 0.25 };
   addEventListener('keydown', e => {
-    if (!st.engrave || !st.nsel || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
-    const q = headOf(st.nsel);
-    if (!q) return;
-    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); setStep(q.id, q.s + (e.key === 'ArrowUp' ? 1 : -1)); }
-    else if (e.key === 'Escape') { st.nsel = null; paintNotes(); }
+    if (!st.engrave || !st.score || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); undoEdit(); return; }
+    const q = st.nsel && headOf(st.nsel);
+    if (!q || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.code === 'ArrowUp' || e.code === 'ArrowDown') { e.preventDefault(); (e.shiftKey ? ops.acc : ops.pitch)(q, e.code === 'ArrowUp' ? 1 : -1); }
+    else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+      e.preventDefault();
+      const all = heads(), i = all.findIndex(p => p.id === q.id), j = Math.max(0, Math.min(all.length - 1, i + (e.code === 'ArrowRight' ? 1 : -1)));
+      choose(all[j].id);
+    }
+    else if (DUR_KEY[e.code] && !e.shiftKey) ops.dur(q, DUR_KEY[e.code]);
+    else if (e.code === 'Period' || e.code === 'NumpadDecimal') ops.dot(q);
+    else if (e.code === 'KeyT') ops.tie(q);
+    else if (e.code === 'Delete' || e.code === 'Backspace') { e.preventDefault(); ops.del(q); }
+    else if (e.code === 'Escape') { st.nsel = null; paintNotes(); }
   });
   /* ---------- 줄 고르기 ---------- */
   // 줄을 고르면 원본에 그 구간이, 장에서는 그 줄이 드러난다. where: 고른 곳('text' 가사 칸, 'slide' 장)
@@ -565,12 +721,18 @@
     }
     if (next) setText(next.join('\n'));
   });
+  // 다시 그린 장은 지문(SheetEngrave.pageKey와 보기 설정)이 그대로면 다시 그리지 않는다: 음 하나를 고치면 그 음이 든 장만 새로 그린다
   async function paint(epoch) {
     const title = await titleLayer();
+    const look = [st.edge, st.invert, st.title.trim()].join('|');
+    if (!st.plan.engraved) st.keys = [];
     for (const p of st.list) {
+      const key = st.plan.engraved ? SheetEngrave.pageKey(st.plan, p) + '|' + look + (p === 0) : null;
+      if (key && st.keys[p] === key) { st.done[p] = true; continue; }
       await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
       if (epoch !== st.epoch) return;
       $('out').children[p].querySelector('canvas').getContext('2d').putImageData(new ImageData(draw(p, title), OUT_W, OUT_H), 0, 0);
+      st.keys[p] = key;
       st.done[p] = true;
     }
   }

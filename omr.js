@@ -2221,7 +2221,9 @@
         return side(-1) && side(1);
       };
       for (const s of S.stems) {
-        const heads = s.heads.filter(hasLedger).map(h => ({ pos: h.pos, step: Math.round(h.pos) + off, x: h.x, y: h.y, filled: h.filled, fill: h.fill, acc: null }));
+        // 마디줄 건너편의 머리는 이 기둥의 것이 아니다(마디줄 바로 뒤의 붙임줄 끝 같은 고리가 앞 마디 음의 기둥에 붙는 일이 있다)
+        const across = h => S.barlines.some(b => (b.x - s.v.x) * (b.x - h.x) < 0 && Math.abs(b.x - h.x) < 3 * SP);
+        const heads = s.heads.filter(h => hasLedger(h) && !across(h)).map(h => ({ pos: h.pos, step: Math.round(h.pos) + off, x: h.x, y: h.y, filled: h.filled, fill: h.fill, acc: null }));
         if (!heads.length) continue;
         const filled = heads.filter(h => h.filled).length * 2 >= heads.length;
         const x = heads.reduce((a, h) => a + h.x, 0) / heads.length;

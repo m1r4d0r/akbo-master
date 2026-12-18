@@ -40,7 +40,32 @@ console.log('↓ 키', Math.abs((t2 - t1) - stepPx) < stepPx * 0.6 ? '통과' : 
 await page.locator(`.m-nt[data-id="${id}"]`).dblclick(); await settle();
 const t3 = await top(), s3 = await sig();
 console.log('되돌리기', Math.abs(t3 - t0) < 1 && (await page.locator('.m-nt.ed').count()) === 0 && s3 === s0 ? '통과' : '실패', JSON.stringify([t0, t3, s0 === s3]));
+// 확대 창: 점을 누르면 뜬다
+await page.locator(`.m-nt[data-id="${id}"]`).click(); await page.waitForTimeout(300);
+const lensOn = await page.locator('#lens').isVisible(), info0 = await page.textContent('#lens .lens-info');
+console.log('확대 창', lensOn && /마디/.test(info0) ? '통과' : '실패', info0);
 if (dir) await page.locator('.sheet').screenshot({ path: path.join(dir, 'notes_sheet.png') });
+// 길이 키(8), 점(.), 지우기(Delete), 되돌리기(Ctrl+Z), 초기화
+await page.keyboard.press('Digit8'); await settle();
+const info1 = await page.textContent('#lens .lens-info');
+await page.keyboard.press('Period'); await settle();
+const info2 = await page.textContent('#lens .lens-info');
+console.log('길이·점 키', /8분음표/.test(info1) && /점8분음표/.test(info2) ? '통과' : '실패', info1.split(' · ')[2], '→', info2.split(' · ')[2]);
+await page.keyboard.press('Delete'); await settle();
+const delOn = await page.locator(`.m-nt.del[data-id="${id}"]`).count();
+await page.keyboard.press('Control+KeyZ'); await settle();
+const delOff = await page.locator(`.m-nt.del[data-id="${id}"]`).count();
+console.log('지우기·되돌리기', delOn === 1 && delOff === 0 ? '통과' : '실패');
+const resetOn = await page.isEnabled('#engReset');
+await page.click('#engReset'); await settle();
+const s4 = await sig();
+console.log('초기화', resetOn && !(await page.isEnabled('#engReset')) && (await page.locator('.m-nt.ed').count()) === 0 && s4 === s0 ? '통과' : '실패');
+// ←→ 키로 다음 음
+const before = await page.getAttribute('.m-nt.on', 'data-id');
+await page.keyboard.press('ArrowRight'); await page.waitForTimeout(200);
+console.log('→ 키', (await page.getAttribute('.m-nt.on', 'data-id')) !== before ? '통과' : '실패');
+await page.keyboard.press('Escape'); await page.waitForTimeout(200);
+console.log('Esc', !(await page.locator('#lens').isVisible()) ? '통과' : '실패');
 await page.click('#tgEngrave'); await page.waitForTimeout(1200);
 console.log('끄면 점이 없어짐', (await page.locator('.m-nt').count()) === 0 ? '통과' : '실패');
 console.log(errs.length ? '오류 ' + errs.join(' / ') : '오류 없음');

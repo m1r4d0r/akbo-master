@@ -26,7 +26,8 @@
 
   // 글자 자리(xs)를 음표 자리(os)에 차례를 지키며 짝짓는다. 음표를 건너뛰는 것(한 글자를 여러 음에 늘여 부름)은 싸고,
   // 글자를 버리는 것은 비싸다. 돌려주는 것: 글자마다 짝지은 음표의 번호(못 지으면 -1)
-  function align(xs, os, SP) {
+  // pen: 음표마다 짝지을 때 더하는 벌점(붙임줄로 이어 받는 음처럼 글자가 잘 오지 않는 음)
+  function align(xs, os, SP, pen) {
     const n = xs.length, m = os.length, INF = 1e9;
     const C = [], B = [];
     for (let i = 0; i <= n; i++) { C.push(new Float64Array(m + 1).fill(INF)); B.push(new Int8Array(m + 1)); }
@@ -34,7 +35,7 @@
     for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) {
       const c = C[i][j];
       if (c >= INF) continue;
-      if (i < n && j < m) { const v = c + Math.min(6, Math.abs(xs[i] - os[j]) / SP); if (v < C[i + 1][j + 1]) { C[i + 1][j + 1] = v; B[i + 1][j + 1] = 1; } }
+      if (i < n && j < m) { const v = c + Math.min(6, Math.abs(xs[i] - os[j]) / SP) + (pen ? pen[j] : 0); if (v < C[i + 1][j + 1]) { C[i + 1][j + 1] = v; B[i + 1][j + 1] = 1; } }
       if (j < m) { const v = c + 0.4; if (v < C[i][j + 1]) { C[i][j + 1] = v; B[i][j + 1] = 2; } }
       if (i < n) { const v = c + 4; if (v < C[i + 1][j]) { C[i + 1][j] = v; B[i + 1][j] = 3; } }
     }
@@ -55,53 +56,32 @@
     const part = R.parts[0];
     const lines = systems.map((_, si) => ({ sys: si, bars: [], rows: 0 }));
     const all = [];
+    // 원본에서 코드 이름 같은 글자로 가린 자리(model.text)에 머리가 모두 놓인 음은 글자를 음으로 잘못 읽은 것이다(「C²」의 2 따위).
+    // 처음부터 지운 음으로 두고(del0), 사람이 되살릴 수 있게 원본 위에는 흐리게 보인다
+    const onText = (x, y) => { const xi = Math.round(x), yi = Math.round(y); return !!(model.text && xi >= 0 && yi >= 0 && xi < model.W && yi < model.H && model.text[yi * model.W + xi]); };
     part.bars.forEach((bar, bi) => {
       if (bar.absent || !bar._at || !bar.ev.length) return;
       const ev = bar.ev.map((e, i) => {
-        const raw = (bar._events && bar._events[i]) || {}, sh = shape(e.d);
-        // 머리마다 원본에서의 가로 자리(hx)와 처음 읽은 높이(s0, alt0)를 둔다: 원본 위에 겹쳐 그리고 사람이 고친 것을 되돌리는 데 쓴다
+        const raw = (bar._events && bar._events[i]) || {};
+        // 머리마다 원본에서의 자리(hx, hy)와 처음 읽은 높이(s0, alt0)를 둔다: 원본 위에 겹쳐 그리고 사람이 고친 것을 되돌리는 데 쓴다
         const raws = raw.heads || [];
-        const heads = e.rest ? [] : (e.chord || [{ s: e.s, alt: e.alt }]).map((h, k) => { const r = raws.find(q => q.step === h.s) || raws[k] || {}; return { id: (bi + 1) + ':' + i + ':' + k, s: h.s, alt: h.alt || 0, s0: h.s, alt0: h.alt || 0, hx: r.x != null ? r.x : (raw.x || 0), show: null }; });
-        return { rest: !!e.rest, heads, d: e.d, base: sh ? sh.base : null, dots: sh ? sh.dots : 0, tie: !!e.tie, tiedIn: !!raw.tiedIn, x: raw.x != null ? raw.x : 0, lyr: [], beam: null };
+        const heads = e.rest ? [] : (e.chord || [{ s: e.s, alt: e.alt }]).map((h, k) => { const r = raws.find(q => q.step === h.s) || raws[k] || {}; return { id: (bi + 1) + ':' + i + ':' + k, k, s: h.s, alt: h.alt || 0, s0: h.s, alt0: h.alt || 0, hx: r.x != null ? r.x : (raw.x || 0), hy: r.y, show: null }; });
+        const del0 = heads.length > 0 && heads.every(h => h.hy != null && onText(h.hx, h.hy));
+        return { id: (bi + 1) + ':' + i, rest: !!e.rest, heads, d: e.d, d0: e.d, base: null, dots: 0, tie: !!e.tie, tie0: !!e.tie, del: del0, del0, tiedIn: !!raw.tiedIn, x: raw.x != null ? raw.x : 0, lyr: [], beam: null };
       });
-      const b = { n: bi + 1, ev, sum: bar.sum, repStart: !!bar.repStart, repEnd: !!bar.repEnd, final: !!bar.final, ending: bar.ending || 0, off: 0, ok: true, x0: bar._at.x0, x1: bar._at.x1, top: bar._at.top, bottom: bar._at.bottom };
+      const b = { n: bi + 1, all: ev, ev, sum: bar.sum, repStart: !!bar.repStart, repEnd: !!bar.repEnd, final: !!bar.final, ending: bar.ending || 0, off: 0, ok: true, x0: bar._at.x0, x1: bar._at.x1, top: bar._at.top, bottom: bar._at.bottom };
       lines[sysOf((bar._at.top + bar._at.bottom) / 2)].bars.push(b);
       all.push(b);
     });
-
-    // 박자 검사: 마디의 길이 합이 박자와 같아야 한다. 못갖춘마디(첫 마디·끝 마디)와, 단 끝에서 둘로 나뉜 마디(두 조각의 합이 한 마디)는 괜찮다
-    const full = b => Math.abs(b.sum - L) < EPS;
-    all.forEach((b, i) => {
-      const prev = all[i - 1], next = all[i + 1];
-      const pair = (prev && !full(prev) && Math.abs(prev.sum + b.sum - L) < EPS) || (next && !full(next) && Math.abs(next.sum + b.sum - L) < EPS);
-      const edge = (i === 0 || i === all.length - 1 || b.repEnd) && b.sum < L + EPS;
-      b.ok = b.ev.length > 0 && b.ev.every(e => e.base) && (full(b) || pair || edge);
-      // 박을 셀 자리: 못갖춘마디와 나뉜 마디의 뒤 조각은 마디 중간에서 시작한다
-      if (!full(b) && b.sum < L) b.off = prev && !full(prev) && Math.abs(prev.sum + b.sum - L) < EPS ? prev.sum : i === 0 ? L - b.sum : 0;
-    });
-
-    accidentals(all, kalt);
-
-    // 빔: 한 박 안에서 이어지는 8분음표보다 짧은 음들
-    const beat = unit === 8 ? 1.5 : unit === 2 ? 2 : 1;
-    for (const b of all) {
-      let t = b.off, cur = null;
-      for (const e of b.ev) {
-        const k = Math.floor((t + EPS) / beat), end = t + e.d;
-        const can = !e.rest && e.base && e.base <= 0.5 && Math.floor((end - EPS) / beat) === k;
-        if (can && cur && cur.k === k) cur.list.push(e);
-        else { if (cur && cur.list.length > 1) for (const q of cur.list) q.beam = cur; cur = can ? { k, list: [e] } : null; }
-        t = end;
-      }
-      if (cur && cur.list.length > 1) for (const q of cur.list) q.beam = cur;
-    }
+    const score = { SP, kalt, meter: R.meter, L, fifths: R.fifths, clef: part.clef || 'G', lines: lines.filter(l => l.bars.length), bars: all, bad: [] };
+    derive(score);
 
     // 가사: 단마다 가사 줄(1절·2절)의 글자 자리를 그 단의 음표(붙임줄로 이어 받는 음은 빼고)에 짝짓는다
     for (const t of Cut.tracksOf(model)) {
       const ln = lines[t.sys], on = [];
-      for (const b of ln.bars) for (const e of b.ev) if (!e.rest && !e.tiedIn) on.push(e);
+      for (const b of ln.bars) for (const e of b.ev) if (!e.rest) on.push(e);
       on.sort((a, b) => a.x - b.x);
-      const pick = align(t.slots.map(q => q.x), on.map(e => e.x), SP);
+      const pick = align(t.slots.map(q => q.x), on.map(e => e.x), SP, on.map(e => (e.tiedIn ? 1 : 0)));
       pick.forEach((j, i) => { if (j >= 0) on[j].lyr[t.row] = t.slots[i].ch || ''; });
       // 짝을 못 지은 글자(음표보다 글자가 많은 자리)는 버리지 않고 가까운 쪽 이웃 글자에 붙인다
       pick.forEach((j, i) => {
@@ -116,7 +96,49 @@
       });
       ln.rows = Math.max(ln.rows, t.row + 1);
     }
-    return { SP, kalt, meter: R.meter, L, fifths: R.fifths, clef: part.clef || 'G', lines: lines.filter(l => l.bars.length), bars: all, bad: all.filter(b => !b.ok).map(b => b.n) };
+    return score;
+  }
+
+  // 지우지 않은 음들로 마디의 합·박자 검사·박 자리·임시표·빔을 다시 낸다(처음 짤 때와 사람이 고친 뒤)
+  function derive(score) {
+    const all = score.bars, L = score.L, unit = score.meter[1];
+    for (const b of all) {
+      b.ev = b.all.filter(e => !e.del);
+      for (const e of b.ev) { const sh = shape(e.d); e.base = sh ? sh.base : null; e.dots = sh ? sh.dots : 0; e.beam = null; }
+      b.sum = b.ev.reduce((a, e) => a + e.d, 0);
+    }
+    // 붙임줄로 이어 받는 음: 바로 앞 음(마디를 넘어서도)에 붙임줄이 있고 같은 높이의 머리가 있는 음. 그리는 붙임줄과 가사 자리가 늘 맞게 여기서 다시 낸다
+    let prev = null;
+    for (const b of all) for (const e of b.ev) {
+      e.tiedIn = !!(prev && prev.tie && !prev.rest && !e.rest && e.heads.some(h => prev.heads.some(p => p.s === h.s)));
+      prev = e;
+    }
+    // 박자 검사: 마디의 길이 합이 박자와 같아야 한다. 못갖춘마디(첫 마디·끝 마디)와, 단 끝에서 둘로 나뉜 마디(두 조각의 합이 한 마디)는 괜찮다
+    const full = b => Math.abs(b.sum - L) < EPS;
+    all.forEach((b, i) => {
+      const prev = all[i - 1], next = all[i + 1];
+      const pair = (prev && !full(prev) && Math.abs(prev.sum + b.sum - L) < EPS) || (next && !full(next) && Math.abs(next.sum + b.sum - L) < EPS);
+      const edge = (i === 0 || i === all.length - 1 || b.repEnd) && b.sum < L + EPS;
+      b.ok = b.ev.length > 0 && b.ev.every(e => e.base) && (full(b) || pair || edge);
+      // 박을 셀 자리: 못갖춘마디와 나뉜 마디의 뒤 조각은 마디 중간에서 시작한다
+      b.off = 0;
+      if (!full(b) && b.sum < L) b.off = prev && !full(prev) && Math.abs(prev.sum + b.sum - L) < EPS ? prev.sum : i === 0 ? L - b.sum : 0;
+    });
+    accidentals(all, score.kalt);
+    // 빔: 한 박 안에서 이어지는 8분음표보다 짧은 음들
+    const beat = unit === 8 ? 1.5 : unit === 2 ? 2 : 1;
+    for (const b of all) {
+      let t = b.off, cur = null;
+      for (const e of b.ev) {
+        const k = Math.floor((t + EPS) / beat), end = t + e.d;
+        const can = !e.rest && e.base && e.base <= 0.5 && Math.floor((end - EPS) / beat) === k;
+        if (can && cur && cur.k === k) cur.list.push(e);
+        else { if (cur && cur.list.length > 1) for (const q of cur.list) q.beam = cur; cur = can ? { k, list: [e] } : null; }
+        t = end;
+      }
+      if (cur && cur.list.length > 1) for (const q of cur.list) q.beam = cur;
+    }
+    score.bad = all.filter(b => !b.ok).map(b => b.n);
   }
 
   // 임시표: 조표와 그 마디에서 앞서 나온 같은 자리의 음을 보고, 달라질 때만 적는다
@@ -131,23 +153,38 @@
     }
   }
 
-  // 사람이 고친 음 높이(edits: 머리 id → 높이)를 악보에 입힌다. 옮긴 머리는 조표대로의 음으로 본다(임시표 없이)
+  // 사람이 고친 것(edits: 음 id → { del 지움, d 길이, tie 붙임줄, h: { 머리 번호: { s 높이, alt 올림·내림 } } })을 처음 읽은 것 위에 입힌다.
+  // 높이만 옮긴 머리는 조표대로의 음으로 본다(alt를 따로 주지 않았으면)
   function apply(score, edits) {
-    for (const b of score.bars) for (const e of b.ev) for (const h of e.heads) {
-      const v = edits && edits.get(h.id);
-      if (v == null || v === h.s0) { h.s = h.s0; h.alt = h.alt0; } else { h.s = v; h.alt = score.kalt[mod7(v)]; }
-      if (e.beam) e.beam.up = null;
+    for (const b of score.bars) for (const e of b.all) {
+      const E = (edits && edits.get(e.id)) || {};
+      e.del = E.del != null ? E.del : e.del0;
+      e.d = E.d != null ? E.d : e.d0;
+      e.tie = E.tie != null ? E.tie : e.tie0;
+      for (const h of e.heads) {
+        const H = E.h && E.h[h.k];
+        if (!H) { h.s = h.s0; h.alt = h.alt0; continue; }
+        h.s = H.s != null ? H.s : h.s0;
+        h.alt = H.alt != null ? H.alt : H.s != null && H.s !== h.s0 ? score.kalt[mod7(h.s)] : h.alt0;
+      }
     }
-    accidentals(score.bars, score.kalt);
+    derive(score);
   }
+  // 고친 것이 처음 읽은 것과 달라졌는지
+  const edited = e => e.del !== e.del0 || e.d !== e.d0 || e.tie !== e.tie0 || e.heads.some(h => h.s !== h.s0 || h.alt !== h.alt0);
 
-  // 원본 위에 겹쳐 그릴 머리들: { id, x, y 원본 좌표, sp 그 오선의 간격, s 지금 높이, s0 처음 읽은 높이, ok 마디의 박자가 맞는지 }
+  // 원본 위에 겹쳐 그릴 머리들(읽는 차례대로): { id, ev 음 id, x, y 원본 좌표, sp 그 오선의 간격, s 지금 높이, alt, d 길이, tie, rest,
+  // del 지운 음, ed 고친 음, ok 마디의 박자가 맞는지, n 마디 번호 }. 쉼표는 오선 가운데에 하나로 둔다
   function heads(score) {
     const top = topStep(score.clef), out = [];
     for (const b of score.bars) {
       if (b.top == null) continue;
       const sp = (b.bottom - b.top) / 4;
-      for (const e of b.ev) for (const h of e.heads) out.push({ id: h.id, x: h.hx, y: b.top + (top - h.s) / 2 * sp, sp, s: h.s, s0: h.s0, ok: b.ok });
+      for (const e of b.all) {
+        const base = { ev: e.id, sp, d: e.d, tie: e.tie, rest: e.rest, del: e.del, ed: edited(e), ok: b.ok, n: b.n, top: b.top };
+        if (e.rest) { out.push(Object.assign({ id: e.id + ':r', x: e.x, y: b.top + 2 * sp, s: null, alt: 0 }, base)); continue; }
+        for (const h of e.heads) out.push(Object.assign({ id: h.id, k: h.k, x: h.hx, y: b.top + (top - h.s) / 2 * sp, s: h.s, s0: h.s0, alt: h.alt }, base));
+      }
     }
     return out;
   }
@@ -215,7 +252,7 @@
   // opt: lines 장당 줄 수, staff 오선 크기(1이 가장 큼), lyric 가사 크기, face 가사 글꼴, titled 첫 장에 제목이 있는지, shift 위아래로 옮길 만큼
   function plan(score, opt) {
     opt = opt || {};
-    const per = Math.max(1, Math.min(4, opt.lines || 2)), F = 0.95 * (opt.lyric || 1.6), width = opt.measure || measureWith(opt.face || FACE);
+    const per = Math.max(1, Math.min(4, opt.lines || 2)), F = 1.5 * (opt.lyric || 1.6), width = opt.measure || measureWith(opt.face || FACE);
     // 빔의 기둥 방향은 무리 전체로 정한다
     for (const b of score.bars) for (const e of b.ev) if (e.beam && e.beam.up == null) {
       const hs = e.beam.list.flatMap(q => q.heads.map(h => h.s)), mid = topStep(score.clef) - 4;
@@ -284,8 +321,16 @@
           frags.push({ b, ev, start: ev[0] === b.ev[0], end: ev[ev.length - 1] === b.ev[b.ev.length - 1] });
           seg.push(...ev);
         }
-        const on = seg.filter(e => !e.rest && !e.tiedIn), toks = cl.tokens.filter(t => t.seg === gi && !t.dash && t.s && t.s.trim());
-        const pick = align(toks.map(t => t.x), on.map(e => e.x), score.SP);
+        // 붙임줄로 이어 받는 음도 후보로 둔다(벌점 1): 이음줄을 붙임줄로 읽은 곳에서 글자 자리가 그 음과 딱 맞으면 그 음에 놓는다
+        const on = seg.filter(e => !e.rest), toks = [];
+        // 대본 글자 단위가 여러 글자면(한 덩이로 읽힌 '리하' 따위) 한 글자씩 나눠 둘레의 음표에 놓이게 한다. 한글이 아닌 것은 앞 글자에 붙인다
+        for (const t of cl.tokens) {
+          if (t.seg !== gi || t.dash || !t.s || !t.s.trim()) continue;
+          const parts = [];
+          for (const ch of t.s) { if (/[가-힣]/.test(ch) || !parts.length) parts.push(ch); else parts[parts.length - 1] += ch; }
+          parts.forEach((p, j) => toks.push({ s: p, x: t.x + (j - (parts.length - 1) / 2) * 1.2 * score.SP }));
+        }
+        const pick = align(toks.map(t => t.x), on.map(e => e.x), score.SP, on.map(e => (e.tiedIn ? 1 : 0)));
         pick.forEach((j, i) => { if (j >= 0) lyr.set(on[j], [(lyr.get(on[j]) || [''])[0] + toks[i].s]); });
         // 짝을 못 지은 글자는 앞 글자(없으면 뒤 글자)에 붙인다
         pick.forEach((j, i) => {
@@ -299,6 +344,24 @@
       });
       return { frags, rows: 1, lyr, first: frags.length > 0 && frags[0].ev[0] === firstEv };
     }));
+  }
+
+  // 장의 지문: 그리는 것이 같으면 같은 글. 음 하나를 고쳤을 때 달라진 장만 다시 그리는 데 쓴다
+  function pageKey(pl, p) {
+    const pg = pl.pages[p];
+    if (!pg) return '';
+    let k = pl.sp.toFixed(3) + '|' + pl.F + '|' + pl.face;
+    for (const L of pg.lines) {
+      k += '#' + L.y0.toFixed(1) + (L.first ? 'f' : '') + L.src.rows;
+      for (const B of L.bars) {
+        k += '|' + B.b.n + (B.start ? 's' : '') + (B.end ? 'e' : '') + B.x1.toFixed(1) + (B.b.repStart ? 'R' : '') + (B.b.repEnd ? 'r' : '') + (B.b.final ? 'F' : '') + B.b.ending;
+        for (const q of B.ev) {
+          const e = q.e;
+          k += ',' + e.id + ':' + q.hx.toFixed(1) + ':' + e.d + (e.rest ? 'r' : '') + (e.tie ? '~' : '') + (e.beam ? (e.beam.up ? 'u' : 'd') + e.beam.list.length : '') + ':' + e.heads.map(h => h.s + '/' + h.alt + '/' + (h.show == null ? '' : h.show)).join('+') + ':' + lyricsOf(L.src.ln, e).join('/');
+        }
+      }
+    }
+    return k;
   }
 
   /* ---------- 3. 그리기 ---------- */
@@ -377,11 +440,13 @@
       let sung = false;
       for (const q of all) {
         const e = q.e;
-        if (e.rest || e.tiedIn) continue;
+        if (e.rest) continue;
         const s = lyricsOf(ln, e)[r];
+        // 붙임줄로 이어 받는 음은 글자를 짝지어 둔 때만 쓴다(줄표도 두지 않는다)
+        if (e.tiedIn && !s) continue;
         if (s) { c.fillText(s, q.hx, y); sung = true; }
         // 앞 글자를 늘여 부르는 음: 짧은 줄표
-        else if (sung) c.fillRect(q.hx - 0.4 * sp, y - pl.F * sp * 0.36, 0.8 * sp, Math.max(2, 0.12 * sp));
+        else if (sung) { const fs = pl.F * sp; c.fillRect(q.hx - 0.28 * fs, y - 0.36 * fs, 0.56 * fs, Math.max(2, 0.07 * fs)); }
       }
     }
   }
@@ -541,7 +606,7 @@
     }
   }
 
-  const SheetEngrave = { build, plan, render, apply, heads, shape, align };
+  const SheetEngrave = { build, plan, render, apply, heads, pageKey, shape, align };
   if (typeof module !== 'undefined' && module.exports) module.exports = SheetEngrave;
   else root.SheetEngrave = SheetEngrave;
 })(typeof self !== 'undefined' ? self : this);

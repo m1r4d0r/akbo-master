@@ -402,6 +402,8 @@
     return n;
   }
 
-  const api = { read, title, used: '', worker: false };
+  // 글자 인식 모델을 미리 받아 띄워 둔다(악보를 키우는 동안처럼 기다리는 틈에). 실패해도 알리지 않는다: 읽을 때 다시 해 본다
+  function warm() { paddleEngine().catch(() => {}); }
+  const api = { read, title, warm, used: '', worker: false };
   root.SheetLyrics = api;
 })(typeof self !== 'undefined' ? self : this);

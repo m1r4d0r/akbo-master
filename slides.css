@@ -192,3 +192,16 @@
 .m-nt.bad { border-color: #e5484d; background: color-mix(in srgb, #e5484d 28%, transparent); }
 .m-nt.ed { border-color: #2b8a3e; background: color-mix(in srgb, #2b8a3e 40%, transparent); }
 .m-nt.on { outline: 2px solid #15302c; outline-offset: 1px; z-index: 1; }
+.m-nt.rest { border-radius: 3px; border-style: dashed; }
+.m-nt.del { border-color: #868e96; background: color-mix(in srgb, #868e96 18%, transparent); opacity: .7; }
+/* 고른 음 둘레를 키운 창 */
+.lens { position: absolute; z-index: 5; width: max-content; max-width: calc(100% - 8px); padding: 8px; border-radius: 10px; background: var(--surface, #fff); box-shadow: 0 6px 24px rgb(0 0 0 / .22), 0 0 0 1px var(--line, #ddd); }
+.lens canvas { display: block; border-radius: 6px; cursor: ns-resize; touch-action: none; }
+.lens-info { margin: 6px 2px 4px; font-size: 13px; font-weight: 600; }
+.lens-tools { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; max-width: 360px; }
+.lens-tools button { min-width: 30px; height: 28px; padding: 0 7px; border-radius: 6px; font-size: 13px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.lens-tools button:hover { background: var(--tint); }
+.lens-tools button:disabled { opacity: .45; cursor: default; }
+.lens-tools button[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: #fff; }
+.lens-tools .sep { width: 6px; }
+.lens-keys { margin: 6px 2px 0; font-size: 11px; color: var(--muted, #6b7280); max-width: 360px; }
