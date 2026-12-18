@@ -389,6 +389,9 @@
     const below = (q.top + 9 * sp) * sy, above = (q.top - 5 * sp) * sy - lens.offsetHeight;
     lens.style.left = left + 'px';
     lens.style.top = (below + lens.offsetHeight <= stage.clientHeight || above < 0 ? below : above) + 'px';
+    // 좁은 화면에서는 창이 화면 밖(아래 조작 막대 뒤)으로 나가지 않게 당겨 보인다
+    const r = lens.getBoundingClientRect();
+    if (r.bottom > window.innerHeight - 80 || r.top < 0) lens.scrollIntoView({ block: 'nearest' });
   }
   // 읽는 차례로 앞뒤 음을 고른다
   function step(q, d) {
