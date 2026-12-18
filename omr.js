@@ -2449,7 +2449,9 @@
     }
 
     // 조표는 단마다 같다. 표가 같으면 더 많이 읽힌 쪽(임시표는 덧붙기보다 빠지기 쉽다)
-    const fifths = +Object.entries(fifthsVotes).sort((a, b) => b[1] - a[1] || Math.abs(+b[0]) - Math.abs(+a[0]))[0][0] || 0;
+    // opt.keyHint: 같은 악보를 다른 크기로 읽은 조표. 이 그림에서 조표를 하나도 못 읽었으면 그것을 쓴다
+    // (작은 악보를 키운 그림에서는 조표가 음자리표·박자표와 붙어 못 읽는 일이 있다)
+    const fifths = +Object.entries(fifthsVotes).sort((a, b) => b[1] - a[1] || Math.abs(+b[0]) - Math.abs(+a[0]))[0][0] || opt.keyHint || 0;
     const kalt = keyAlter(fifths);
 
     /* --- 임시표: 오선 단위로, 마디 안에서 왼쪽부터 --- */

@@ -1,6 +1,6 @@
 # ocr
 
-오려 쓰기(`slides.html`)가 가사 글자와 제목을 읽을 때 쓰는 파일들입니다. 모두 이 브라우저 안에서 돌고, 그림은 밖으로 나가지 않습니다. 직접 고치지 않습니다.
+오려 쓰기(`slides.html`)가 가사 글자와 제목을 읽고, 작은 악보 그림을 키울 때 쓰는 파일들입니다. 모두 이 브라우저 안에서 돌고, 그림은 밖으로 나가지 않습니다. 직접 고치지 않습니다.
 
 먼저 PaddleOCR PP-OCRv5 한글 글자 읽기 모델로 읽고, 그 파일들이 없거나 읽다가 실패하면 Tesseract.js로 읽습니다(`lyrics.js`).
 
@@ -18,6 +18,18 @@
 - 실행기 `rusto_rten.js`는 ES 모듈이라 `ppocr.js`가 `import()`로 불러옵니다. 쓰는 것은 `init` → `new RtenModel(bytes)` → `model.run(shape, Float32Array)`뿐입니다. 출력은 [1, 칸 수, 11947] 확률값이고, 글자표는 `['', ...dict.txt, ' ']`입니다(0번은 CTC 빈칸 표시).
 - 앞처리(PaddleOCR의 `resize_norm_img`와 같게)는 `lyrics.js`의 `ppInput`에, 모델 실행과 CTC 풀기는 `ppocr.js`(웹 워커)에 있습니다.
 - 받은 파일은 브라우저의 Cache Storage(`ppocr.js`의 `CACHE` 이름)에 둡니다. 모델 파일을 바꾸면 이 이름도 바꿔야 새 파일을 받습니다.
+
+## waifu2x (작은 악보 키우기)
+
+오선 간격이 좁은(8화소 미만) 작은 악보 그림을 읽기 전에 2배로 키울 때 씁니다(`upscale.js`, 웹 워커). 실행기는 위의 `rusto_rten.js`이고, ONNX 파일을 변환 없이 그대로 읽습니다.
+
+| 파일 | 출처 | 라이선스 |
+|---|---|---|
+| `waifu2x_cunet_art_noise1_scale2x.onnx` | [nagadomi/nunif](https://github.com/nagadomi/nunif)의 waifu2x ONNX 모델 20250502판 `cunet/art/noise1_scale2x.onnx`(Hugging Face [deepghs/waifu2x_onnx](https://huggingface.co/deepghs/waifu2x_onnx)에서 받음, 5.2MB, sha256 `8676098939edfb0f…`) | MIT |
+
+- 입력은 [1, 3, 높이, 너비] RGB 0~1, 출력은 2배에서 둘레 36화소씩을 뺀 크기입니다(입력 둘레 18화소를 먹습니다). `upscale.js`가 그림을 큰 조각(640)으로 고르게 나눠 둘레를 붙여 돌립니다. 모델 안에 조각 전체의 평균을 보는 층이 있어 조각을 작게 나누면 결과가 달라집니다.
+- 받은 파일은 Cache Storage(`upscale.js`의 `CACHE` 이름)에 둡니다.
+- 같은 판의 Swin-UNet 4배 모델(19MB)도 견줘 봤으나 이 작은 CUNet 2배가 음표·가사 인식 모두 나았습니다.
 
 ## Tesseract.js
 

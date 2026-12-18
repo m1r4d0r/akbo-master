@@ -43,6 +43,20 @@
     let R;
     try { R = OMR.recognize(img); } catch (e) { say('악보를 읽다가 멈췄습니다.'); return; }
     if (R.error) { say(R.error); return; }
+    // 오선 간격이 좁은 작은 그림은 음표 머리·오선·빔이 번져 있으므로 선화용 모델로 2배 키워 다시 읽는다.
+    // 키운 그림에서 오선을 덜 찾으면 원본을 쓴다. 조표는 키운 그림에서 못 읽으면 원본에서 읽은 것을 쓴다
+    if (R._A.P.sp0 < SR_BELOW && img.width * img.height <= SR_MAX) {
+      const secs = Math.max(5, Math.round(img.width * img.height / 20000));
+      say(`작은 악보라 또렷하게 키워서 읽습니다. ${secs}초쯤 걸립니다.`);
+      const big = await sharpen(img, (i, n) => say(`작은 악보라 또렷하게 키워서 읽습니다. ${i}/${n}`));
+      if (big) {
+        say('악보를 다시 읽는 중입니다.');
+        await new Promise(r => setTimeout(r, 30));
+        let R2 = null;
+        try { R2 = OMR.recognize(big, { keyHint: R.fifths }); } catch (e) { R2 = null; }
+        if (R2 && !R2.error && R2._A.per.length >= R._A.per.length) { R = R2; img = big; }
+      }
+    }
     const model = SheetCut.read(R._A, OMR, R);
     if (!model.bars.length) { say('마디를 찾지 못했습니다.'); return; }
     // 다른 악보를 열면 앞 악보의 제목과 가사는 지운다. 악보를 열기 전에 가사 칸에 붙여 넣은 가사는 그대로 둔다(그 가사대로 장을 만든다)
@@ -53,6 +67,25 @@
     $('empty').hidden = true; $('stage').hidden = false;
     replan();
     readLyrics(model);
+  }
+  // 작은 악보 키우기(upscale.js, waifu2x CUNet 2배): 웹 워커에서 돌린다. 모델이 없거나(아티팩트 판) 워커를 띄울 수 없으면 null
+  const SR_BELOW = 8, SR_MAX = 1200000;
+  const SR_SRC = new URL('upscale.js', location.href).href, SR_BASE = new URL('ocr/', location.href).href;
+  function sharpen(img, onProgress) {
+    return new Promise(done => {
+      let w;
+      try { w = new Worker(SR_SRC, { type: 'module' }); } catch (e) { done(null); return; }
+      const end = v => { w.terminate(); done(v); };
+      w.onerror = e => { e.preventDefault(); end(null); };
+      w.onmessage = e => {
+        const m = e.data;
+        if (m.type === 'ready') { const copy = new Uint8ClampedArray(img.data); w.postMessage({ type: 'run', w: img.width, h: img.height, data: copy }, [copy.buffer]); }
+        else if (m.type === 'progress') { if (onProgress && m.n > 1) onProgress(m.i, m.n); }
+        else if (m.type === 'done') end(new ImageData(m.data, img.width * 2, img.height * 2));
+        else if (m.type === 'error') end(null);
+      };
+      w.postMessage({ type: 'init', base: SR_BASE });
+    });
   }
   // 가사가 있는 마디(가사가 한 마디에도 없는 연주곡이면 모든 마디)
   const sung = model => { const keep = model.bars.map(b => b.lyric); return keep.some(Boolean) ? keep : keep.map(() => true); };
