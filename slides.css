@@ -193,6 +193,8 @@
 .m-nt.ed { border-color: #2b8a3e; background: color-mix(in srgb, #2b8a3e 40%, transparent); }
 .m-nt.on { outline: 2px solid #15302c; outline-offset: 1px; z-index: 1; }
 .m-nt.rest { border-radius: 3px; border-style: dashed; }
+/* 손가락 화면: 작은 점 둘레를 눌러도 잡히게 */
+@media (pointer: coarse) { .m-nt::before { content: ""; position: absolute; inset: -7px; border-radius: 50%; } }
 .m-nt.del { border-color: #868e96; background: color-mix(in srgb, #868e96 18%, transparent); opacity: .7; }
 /* 고른 음 둘레를 키운 창 */
 .lens { position: absolute; z-index: 5; width: max-content; max-width: calc(100% - 8px); padding: 8px; border-radius: 10px; background: var(--surface, #fff); box-shadow: 0 6px 24px rgb(0 0 0 / .22), 0 0 0 1px var(--line, #ddd); }

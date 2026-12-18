@@ -441,8 +441,14 @@
     e.currentTarget.setPointerCapture(e.pointerId);
     e.preventDefault();
   }
+  // 누른 자리에서 가장 가까운 점(손가락 화면에서는 점 둘레의 누름 영역이 겹친다)
+  const nearDot = (x, y) => {
+    let best = null, bd = Infinity;
+    for (const d of $('notes').children) { const r = d.getBoundingClientRect(), v = (x - r.left - r.width / 2) ** 2 + (y - r.top - r.height / 2) ** 2; if (v < bd) { bd = v; best = d; } }
+    return best;
+  };
   $('notes').addEventListener('pointerdown', e => {
-    const el = e.target.closest('.m-nt'), q = el && headOf(el.dataset.id);
+    const el = e.target.closest('.m-nt') && nearDot(e.clientX, e.clientY), q = el && headOf(el.dataset.id);
     if (!q) return;
     if (st.nsel !== q.id) choose(q.id);
     // 화면 화소당 원본 좌표 → 한 음(반 칸)이 몇 화소인지
