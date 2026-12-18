@@ -812,8 +812,8 @@
     const modifier = c => {
       const L = slots[c - 1], R = slots[c], l = chOf(L), r = chOf(R), p = c > 1 && slots[c - 2].k === L.k ? chOf(slots[c - 2]) : '';
       if (r === '것' || (/^[때수]$/.test(r) && coda(l) && (l.charCodeAt(0) - 0xac00) % 28 === 8)) return true;
-      // 줄기 하·시·되 뒤는 늘 어미다(정죄하 | 지, 하시 | 네, 되 | 시며). 높임 신은 앞 줄기에 붙는다(되 | 신, 오 | 신)
-      if (/^[하시되]$/.test(l) || (r === '신' && /^[되하오주가보우이]$/.test(l))) return true;
+      // 줄기 하·시·되·십 뒤는 늘 어미다(정죄하 | 지, 하시 | 네, 되 | 시며, 왕이십 | 니다). 높임 신은 앞 줄기에 붙는다(되 | 신, 오 | 신)
+      if (/^[하시되십]$/.test(l) || (r === '신' && /^[되하오주가보우이]$/.test(l))) return true;
       return /^[한운든]$/.test(l) || (l === '신' && !/^[당자]$/.test(p)) || (l === '는' && /^[타르하시있없되추]$/.test(p));
     };
     // 구절 사이로 볼 만큼 넓은 틈: 그 줄의 보통 틈의 세 배는 되어야 한다
@@ -1929,9 +1929,9 @@
         if (!fits(q, c) && c - q > 1) continue;
         // 원본에서 긴 줄(줄여 붙여야 드는 줄)은 낱말 가운데를 끊는 것보다 나을 때만 쓴다
         const slack = Math.max(0, 1 - w / room), over = Math.max(0, w / room - 1);
-        // 한두 글자만 남는 줄은 거의 언제나 구절이 잘못 나뉜 것이다
+        // 한두 글자만 남는 줄은 거의 언제나 구절이 잘못 나뉜 것이다. 세 글자 줄(되시며, 경배해)도 긴 음 뒤라도 앞뒤 줄에 붙인다
         // 노래가 쉬어 가는 자리(값 0)와 마디 끝의 긴 음 뒤(0.2 이하)는 줄이 짧아지더라도 끊는 편이 낫다
-        const v = f[q - a] + (q > a ? 3 * pen[q] - (pen[q] <= 0.2 ? 1 : 0) : 0) + 1.5 * Math.max(0, slack - 0.25) ** 2 + (over > 0 && c - q > 1 ? 1.5 + 3 * over : 0) + (b - a > 2 && c - q <= 2 ? (c - q === 1 ? 3 : 2) : 0);
+        const v = f[q - a] + (q > a ? 3 * pen[q] - (pen[q] <= 0.2 ? 1 : 0) : 0) + 1.5 * Math.max(0, slack - 0.25) ** 2 + (over > 0 && c - q > 1 ? 1.2 + 3 * over : 0) + (b - a > 3 && c - q <= 3 ? (c - q === 1 ? 3.5 : c - q === 2 ? 3 : 2.5) : 0);
         if (v < f[c - a]) { f[c - a] = v; from[c - a] = q; }
       }
       for (let c = b; c > a; c = from[c - a]) if (from[c - a] > a) start[from[c - a]] = 1;
@@ -1964,7 +1964,7 @@
       layout(); text = write();
     }
     // 살펴보기(slides.html?debug): 글자 자리마다 끊는 값과 고른 줄 끝
-    if (opt.trace) Object.assign(opt.trace, { fits, est, room, hard: [...hard], list: sx.list.map((u, k) => ({ k, sys: u.sys, bars: u.bars.join(','), n: u.n, verse: u.verse, link: sx.link[k] })), slots: slots.map((t, c) => ({ c, k: t.k, sys: t.sys, x: Math.round(t.x), ch: [...(t.blob.text || '')][t.q] || '', pen: +pen[c].toFixed(2), start: start[c], hard: hard[c] })) });
+    if (opt.trace) Object.assign(opt.trace, { fits, est, room, tooWide: tooWide.map(r => r.slice()), hard: [...hard], list: sx.list.map((u, k) => ({ k, sys: u.sys, bars: u.bars.join(','), n: u.n, verse: u.verse, link: sx.link[k] })), slots: slots.map((t, c) => ({ c, k: t.k, sys: t.sys, x: Math.round(t.x), ch: [...(t.blob.text || '')][t.q] || '', pen: +pen[c].toFixed(2), start: start[c], hard: hard[c] })) });
     for (let round = 0; round < 16; round++) {
       const pl = plan(model, Object.assign({}, opt, { text }));
       if (!pl.fit) break;
