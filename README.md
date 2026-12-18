@@ -242,6 +242,7 @@ node ocrreport.mjs 합성.json 악보.json 결과.html     # 위 둘을 --out으
 node pagetest/paste.mjs 그림.png 가사.txt [다른 그림.png]   # 가사를 먼저 붙여 넣고 악보를 여는 흐름 시험(가사 유지, 줄 찾기, 다른 악보에서 지우기)
 node pagetest/engrave.mjs 그림.png 폴더   # 다시 그리기 시험(가사를 다 읽은 뒤 켜서 장을 PNG로 떠 둔다. MODE=cut이면 잘라 쓰기 장)
 node pagetest/notes.mjs 그림.png [폴더]   # 다시 그리기의 음 고치기 시험(원본 위 점 끌기, ↑↓ 키, 두 번 눌러 되돌리기)
+node pagetest/lines.mjs 그림.png …   # 가사 초안의 줄 끝 시험(구절대로 나눈 정답 그림이름.lines.txt와 견줘 맞음·찾음 비율. 실제 악보 두 곡: 80.6%·78.1% → 90.6%·90.6%)
 ```
 
 `sh all.sh AL HL`처럼 묶음 이름을 주면 그 묶음만 채점합니다. `lowres.py`는 큰 그림 묶음(A·H·E·KH)을 오선 간격 6~7픽셀로 줄여 AL·HL·EL·KL을 만듭니다.
