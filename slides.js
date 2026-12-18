@@ -9,7 +9,7 @@
   // pins: 사람이 잡아 준 구간(줄 이름표 → { from, to }), sel: 고른 줄의 이름표, pick: 구간을 잡는 중에 먼저 누른 글자 자리,
   // cap: 쪽이 많아 뒤쪽을 읽지 않았을 때 그 알림,
   // staff: 오선 크기(1이 가장 큰 것, 가사 글자의 크기는 따라 줄지 않는다), shift: 줄 전체를 위아래로 옮긴 만큼(1080 높이에서의 화소, 아래가 +)
-  const st = { reading: null, model: null, lines: 2, lyric: 1.6, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '', engrave: false, R: null, score: null };
+  const st = { reading: null, model: null, lines: 2, lyric: 1.6, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '', engrave: false, R: null, score: null, edits: new Map(), nsel: null };
   const say = t => { $('msg').textContent = t || ''; };
   const HINT = '가사 칸의 한 줄이 악보 한 줄, 빈 줄이 장을 바꾸는 자리입니다. 줄을 고르면 원본에 그 구간이 보입니다.';
   const hint = () => st.cap + HINT;
@@ -62,7 +62,7 @@
     // 다른 악보를 열면 앞 악보의 제목과 가사는 지운다. 악보를 열기 전에 가사 칸에 붙여 넣은 가사는 그대로 둔다(그 가사대로 장을 만든다)
     if (st.model) { st.title = ''; $('titleIn').value = ''; }
     const keep = st.model ? '' : st.text;
-    st.model = model; st.R = R; st.cap = cap; st.text = keep; st.pins = {}; st.moves = {}; st.sel = null; st.pick = null; $('lyricIn').value = keep;
+    st.model = model; st.R = R; st.edits = new Map(); st.nsel = null; st.cap = cap; st.text = keep; st.pins = {}; st.moves = {}; st.sel = null; st.pick = null; $('lyricIn').value = keep;
     drawPage();
     $('empty').hidden = true; $('stage').hidden = false;
     replan();
@@ -247,6 +247,60 @@
     pin(st.sel, a, z);
     say(HINT_SPAN);
   });
+  /* ---------- 다시 그리기: 읽은 음을 원본 위에 겹쳐 보고 고치기 ---------- */
+  // 머리마다 점을 놓는다(파랑 읽은 그대로, 초록 고친 것, 빨강 박자가 맞지 않는 마디의 것). 점이 원본의 머리와 어긋나 있으면 잘못 읽은 음이다.
+  // 점을 위아래로 끌거나, 눌러 고른 뒤 ↑↓ 키로 한 음씩 옮긴다. 두 번 누르면 처음 읽은 높이로 돌아간다. 옮긴 음은 조표대로의 음이 된다
+  function paintNotes() {
+    const box = $('notes');
+    box.textContent = '';
+    if (!st.engrave || !st.score) return;
+    const { W, H } = st.model;
+    for (const q of SheetEngrave.heads(st.score)) {
+      const el = document.createElement('i');
+      el.className = 'm-nt' + (q.s !== q.s0 ? ' ed' : '') + (q.ok ? '' : ' bad') + (q.id === st.nsel ? ' on' : '');
+      el.dataset.id = q.id;
+      el.title = q.s !== q.s0 ? '고친 음(두 번 누르면 되돌립니다)' : '읽은 음: 위아래로 끌어 고칩니다';
+      el.style.cssText = `left:${pct(q.x, W)};top:${pct(q.y, H)};width:${pct(1.5 * q.sp, W)};height:${pct(1.1 * q.sp, H)}`;
+      box.append(el);
+    }
+  }
+  const headOf = id => (st.score ? SheetEngrave.heads(st.score).find(q => q.id === id) : null);
+  function setStep(id, s) {
+    const q = headOf(id);
+    if (!q) return;
+    if (s === q.s0) st.edits.delete(id); else st.edits.set(id, s);
+    st.nsel = id;
+    replan();
+  }
+  let nd = null;
+  $('notes').addEventListener('pointerdown', e => {
+    const el = e.target.closest('.m-nt'), q = el && headOf(el.dataset.id);
+    if (!q) return;
+    // 원본 좌표 / 화면 화소
+    nd = { el, q, k: st.model.H / $('page').clientHeight, y: e.clientY, d: 0 };
+    el.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    st.nsel = q.id;
+    for (const o of $('notes').children) o.classList.toggle('on', o === el);
+  });
+  $('notes').addEventListener('pointermove', e => {
+    if (!nd) return;
+    const d = Math.round(-(e.clientY - nd.y) * nd.k / (nd.q.sp / 2));
+    if (d === nd.d) return;
+    nd.d = d;
+    nd.el.style.transform = `translate(-50%, calc(-50% + ${-d * nd.q.sp / 2 / nd.k}px))`;
+  });
+  const notesUp = () => { if (!nd) return; const { q, d } = nd; nd = null; if (d) setStep(q.id, q.s + d); };
+  $('notes').addEventListener('pointerup', notesUp);
+  $('notes').addEventListener('pointercancel', notesUp);
+  $('notes').addEventListener('dblclick', e => { const el = e.target.closest('.m-nt'), q = el && headOf(el.dataset.id); if (q && q.s !== q.s0) setStep(q.id, q.s0); });
+  addEventListener('keydown', e => {
+    if (!st.engrave || !st.nsel || /^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+    const q = headOf(st.nsel);
+    if (!q) return;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); setStep(q.id, q.s + (e.key === 'ArrowUp' ? 1 : -1)); }
+    else if (e.key === 'Escape') { st.nsel = null; paintNotes(); }
+  });
   /* ---------- 줄 고르기 ---------- */
   // 줄을 고르면 원본에 그 구간이, 장에서는 그 줄이 드러난다. where: 고른 곳('text' 가사 칸, 'slide' 장)
   function select(key, where) {
@@ -322,7 +376,8 @@
       const bad = st.plan.bad, total = st.score.bars.length;
       // 박자가 맞는 마디가 70%가 안 되면 음표를 제대로 읽지 못한 악보다
       if (!total || (total - bad.length) / total < 0.7) { say(`음표를 제대로 읽지 못한 악보입니다(마디 ${total}개 가운데 ${total - bad.length}개만 박자가 맞습니다). '다시 그리기'를 끄고 원본을 잘라 쓰세요.`); return; }
-      say(`음표로 다시 그렸습니다(시험). 마디 ${total}개 가운데 ${total - bad.length}개가 박자에 맞습니다.` + (bad.length ? ` 붉은 칸의 마디(${bad.join('·')})는 잘못 읽었을 수 있습니다.` : '') + ' 가사는 악보에서 읽은 글자입니다.');
+      const lost = st.plan.script ? st.plan.script.filter(r => !r.ok).map(r => r.row + 1) : [];
+      say(`음표로 다시 그렸습니다(시험). 마디 ${total}개 가운데 ${total - bad.length}개가 박자에 맞습니다.` + (bad.length ? ` 붉은 칸의 마디(${bad.join('·')})는 잘못 읽었을 수 있습니다.` : '') + (st.plan.script ? ' 가사는 가사 칸의 대본대로입니다.' : ' 가사는 악보에서 읽은 글자입니다.') + ' 원본의 점이 읽은 음입니다. 머리와 어긋난 점은 위아래로 끌거나 ↑↓ 키로 고칩니다.' + (lost.length ? ` 가사 ${lost.join('·')}번째 줄은 악보에서 찾지 못했습니다.` : ''));
       return;
     }
     const sc = st.plan.script;
@@ -355,9 +410,14 @@
     // 다시 그리기(시험): 엔진이 읽은 음표로 악보를 새로 그린다. 가사는 악보에서 읽은 글자를 쓴다
     if (st.engrave && st.R) {
       st.score = SheetEngrave.build(st.R, st.model, SheetCut);
-      st.plan = SheetEngrave.plan(st.score, { lines: st.lines, staff: st.staff, lyric: st.lyric, face: LYRIC_FACE, measure, titled: !!st.title.trim(), shift: st.shift });
+      SheetEngrave.apply(st.score, st.edits);
+      const o = { lines: st.lines, staff: st.staff, lyric: st.lyric, face: LYRIC_FACE, measure, titled: !!st.title.trim(), shift: st.shift };
+      // 가사 대본이 있으면 잘라 쓰기와 같은 방법으로 줄마다 원본의 구간을 찾고, 그 구간의 음표를 한 줄로 그려 대본 글자를 놓는다
+      if (st.text.trim() && !st.reading) o.script = SheetCut.planScript(st.model, { text: st.text, lines: st.lines, lyric: st.lyric, staff: st.staff, chords: st.chords, measure, pins: st.pins });
+      st.plan = SheetEngrave.plan(st.score, o);
+      if (st.sel && !chosen()) { st.sel = null; st.pick = null; }
       st.plan.titled = !!st.title.trim();
-      paintMarks(); gutter();
+      paintMarks(); gutter(); paintNotes();
       layout();
       return;
     }
@@ -365,7 +425,7 @@
     else { const keep = sung(st.model); st.plan = SheetCut.plan(st.model, { lines: st.lines, lyric: st.lyric, staff: st.staff, chords: st.chords, keep, repeats: SheetCut.autoRepeats(st.model, keep) }); }
     st.plan.shift = st.shift; st.plan.titled = !!st.title.trim();
     if (st.sel && !chosen()) { st.sel = null; st.pick = null; }
-    paintMarks(); gutter();
+    paintMarks(); gutter(); paintNotes();
     layout();
   }
   // 장 목록을 다시 놓고 그린다
@@ -413,7 +473,11 @@
         el.style.cssText = `left:${100 * q.x / OUT_W}%;top:${100 * q.y / OUT_H}%;width:${100 * q.w / OUT_W}%;height:${100 * q.h / OUT_H}%`;
         pic.append(el);
       }
-      for (const b of fig.lastChild.querySelectorAll('button')) b.hidden = true;
+      // 장 옮기기·한 번 더·빼기·다시 찾기는 대본을 고치는 일이라 그대로 쓴다. 줄 끌어 옮기기(제자리)는 없다
+      const [up, down, copy, cut, home, find] = fig.lastChild.children;
+      for (const b of [up, down, copy, cut]) b.hidden = !st.plan.script;
+      home.hidden = true;
+      find.hidden = !(st.plan.script && st.plan.slides[p].some(ln => st.pins[ln.key.slice(1)]));
       return;
     }
     const spots = SheetCut.place(st.plan, p, st.moves);
