@@ -1640,6 +1640,19 @@
             if (colInk(xx) >= 2) { end = xx; gap = 0; } else if (++gap >= 0.3 * SP) break;
           }
           if (end - start >= 1.2 * SP) {
+            // 작고 흐린 악보에서는 음자리표에 조표·박자표가 붙어 한 묶음으로 잡힌다. 음자리표치고 넓으면(3.6칸 넘게)
+            // 앞쪽의 짙은 몸통이 뚝 옅어지는 열(그 뒤로 0.4칸 넘게 옅은 채 이어지는 곳)을 음자리표의 끝으로 본다
+            if (end - start > 3.6 * SP) {
+              const ink = [];
+              for (let xx = start; xx <= end; xx++) ink.push(colInk(xx));
+              const body = ink.slice(0, Math.round(2.5 * SP)).sort((a, b) => a - b), med = body[body.length >> 1];
+              for (let k = Math.round(2.2 * SP); k < ink.length; k++) {
+                if (ink[k] >= 0.5 * med) continue;
+                let thin = true;
+                for (let q = k; q < Math.min(ink.length, k + 0.4 * SP); q++) if (ink[q] >= 0.5 * med) thin = false;
+                if (thin) { end = start + k - 1; break; }
+              }
+            }
             clefRight = end;
             // 낮은음자리표는 오선 아래쪽(넷째 줄 아래)에 잉크가 거의 없다
             const low = inkIn(sym, W, H, start, st.lines[3] - 0.2 * SP, end, st.lines[4] + 1);

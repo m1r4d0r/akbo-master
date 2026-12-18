@@ -9,7 +9,7 @@
   // pins: 사람이 잡아 준 구간(줄 이름표 → { from, to }), sel: 고른 줄의 이름표, pick: 구간을 잡는 중에 먼저 누른 글자 자리,
   // cap: 쪽이 많아 뒤쪽을 읽지 않았을 때 그 알림,
   // staff: 오선 크기(1이 가장 큰 것, 가사 글자의 크기는 따라 줄지 않는다), shift: 줄 전체를 위아래로 옮긴 만큼(1080 높이에서의 화소, 아래가 +)
-  const st = { reading: null, model: null, lines: 2, lyric: 1.6, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '' };
+  const st = { reading: null, model: null, lines: 2, lyric: 1.6, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '', engrave: false, R: null, score: null };
   const say = t => { $('msg').textContent = t || ''; };
   const HINT = '가사 칸의 한 줄이 악보 한 줄, 빈 줄이 장을 바꾸는 자리입니다. 줄을 고르면 원본에 그 구간이 보입니다.';
   const hint = () => st.cap + HINT;
@@ -48,7 +48,7 @@
     // 다른 악보를 열면 앞 악보의 제목과 가사는 지운다. 악보를 열기 전에 가사 칸에 붙여 넣은 가사는 그대로 둔다(그 가사대로 장을 만든다)
     if (st.model) { st.title = ''; $('titleIn').value = ''; }
     const keep = st.model ? '' : st.text;
-    st.model = model; st.cap = cap; st.text = keep; st.pins = {}; st.moves = {}; st.sel = null; st.pick = null; $('lyricIn').value = keep;
+    st.model = model; st.R = R; st.cap = cap; st.text = keep; st.pins = {}; st.moves = {}; st.sel = null; st.pick = null; $('lyricIn').value = keep;
     drawPage();
     $('empty').hidden = true; $('stage').hidden = false;
     replan();
@@ -285,6 +285,13 @@
 
   // 대본에서 살펴볼 줄을 알린다
   function report() {
+    if (st.plan.engraved) {
+      const bad = st.plan.bad, total = st.score.bars.length;
+      // 박자가 맞는 마디가 70%가 안 되면 음표를 제대로 읽지 못한 악보다
+      if (!total || (total - bad.length) / total < 0.7) { say(`음표를 제대로 읽지 못한 악보입니다(마디 ${total}개 가운데 ${total - bad.length}개만 박자가 맞습니다). '다시 그리기'를 끄고 원본을 잘라 쓰세요.`); return; }
+      say(`음표로 다시 그렸습니다(시험). 마디 ${total}개 가운데 ${total - bad.length}개가 박자에 맞습니다.` + (bad.length ? ` 붉은 칸의 마디(${bad.join('·')})는 잘못 읽었을 수 있습니다.` : '') + ' 가사는 악보에서 읽은 글자입니다.');
+      return;
+    }
     const sc = st.plan.script;
     if (!sc) return;
     const lost = sc.filter(r => !r.ok).map(r => r.row + 1), weak = sc.filter(r => r.weak).map(r => r.row + 1), notes = [];
@@ -312,6 +319,15 @@
   // 가사 글이 있으면 그 글을 대본으로 짜고, 없으면 원본 가사 그림 그대로 가로에 맞춰 나눈다
   function replan() {
     if (!st.model) return;
+    // 다시 그리기(시험): 엔진이 읽은 음표로 악보를 새로 그린다. 가사는 악보에서 읽은 글자를 쓴다
+    if (st.engrave && st.R) {
+      st.score = SheetEngrave.build(st.R, st.model, SheetCut);
+      st.plan = SheetEngrave.plan(st.score, { lines: st.lines, staff: st.staff, lyric: st.lyric, face: LYRIC_FACE, measure, titled: !!st.title.trim(), shift: st.shift });
+      st.plan.titled = !!st.title.trim();
+      paintMarks(); gutter();
+      layout();
+      return;
+    }
     if (st.text.trim() && !st.reading) st.plan = SheetCut.planScript(st.model, { text: st.text, lines: st.lines, lyric: st.lyric, staff: st.staff, chords: st.chords, measure, pins: st.pins });
     else { const keep = sung(st.model); st.plan = SheetCut.plan(st.model, { lines: st.lines, lyric: st.lyric, staff: st.staff, chords: st.chords, keep, repeats: SheetCut.autoRepeats(st.model, keep) }); }
     st.plan.shift = st.shift; st.plan.titled = !!st.title.trim();
@@ -355,7 +371,18 @@
   // 줄 손잡이: 장 그림 위에 줄마다 놓인 칸. 누르면 그 줄을 고르고, 잡고 끌면 그 줄이 장 안에서 옮겨진다
   function grips(p) {
     const fig = $('out').children[p], pic = fig.firstChild;
-    for (const el of pic.querySelectorAll('.ln')) el.remove();
+    for (const el of pic.querySelectorAll('.ln, .bad')) el.remove();
+    // 다시 그린 장: 줄 손잡이 대신 박자가 맞지 않는 마디를 붉은 칸으로 보인다(화면에만, 받는 그림에는 없다)
+    if (st.plan.engraved) {
+      for (const q of st.plan.pages[p].boxes) {
+        const el = document.createElement('i');
+        el.className = 'bad'; el.title = `${q.n}째 마디: 박자가 맞지 않습니다`;
+        el.style.cssText = `left:${100 * q.x / OUT_W}%;top:${100 * q.y / OUT_H}%;width:${100 * q.w / OUT_W}%;height:${100 * q.h / OUT_H}%`;
+        pic.append(el);
+      }
+      for (const b of fig.lastChild.querySelectorAll('button')) b.hidden = true;
+      return;
+    }
     const spots = SheetCut.place(st.plan, p, st.moves);
     for (const q of spots) {
       const el = document.createElement('i');
@@ -367,7 +394,9 @@
     fig.lastChild.children[4].hidden = !spots.some(q => st.moves[q.key]);
     fig.lastChild.children[5].hidden = !spots.some(q => st.pins[q.key.slice(1)]);
   }
-  const draw = (p, title) => SheetCut.render(st.model, st.plan, p, { chords: st.chords, outline: st.edge ? 4 : 0, invert: st.invert, moves: st.moves, title: p === 0 ? title : null, glyph });
+  const draw = (p, title) => st.plan.engraved
+    ? SheetCut.compose(SheetEngrave.render(st.score, st.plan, p, { title: p === 0 ? title : null }), { outline: st.edge ? 4 : 0, invert: st.invert })
+    : SheetCut.render(st.model, st.plan, p, { chords: st.chords, outline: st.edge ? 4 : 0, invert: st.invert, moves: st.moves, title: p === 0 ? title : null, glyph });
   // 한 장을 다시 그린다
   async function repaint(p) {
     const title = await titleLayer();
@@ -506,7 +535,7 @@
     replan();
   };
   const toggle = (id, key) => { $(id).onclick = () => { st[key] = !st[key]; $(id).setAttribute('aria-pressed', String(st[key])); replan(); }; };
-  toggle('tgChords', 'chords'); toggle('tgEdge', 'edge');
+  toggle('tgChords', 'chords'); toggle('tgEdge', 'edge'); toggle('tgEngrave', 'engrave');
   // 좁은 화면에서는 설정(장당 줄·오선·가사·위아래)이 단추 하나로 접혀 있다가 막대 위로 열린다
   $('tgSetup').onclick = e => e.currentTarget.setAttribute('aria-pressed', String($('setup').classList.toggle('open')));
   // 장당 줄 수를 바꾸면 대본의 장 바꿈(빈 줄)을 그 수마다 다시 놓는다

@@ -1,0 +1,34 @@
+// 다시 그리기(시험) 화면: 악보를 넣고 가사를 다 읽은 뒤 '다시 그리기'를 눌러 장을 그림으로 떠 둔다
+//   node pagetest/engrave.mjs 악보.png 저장할폴더
+import { createRequire } from 'module';
+import fs from 'fs';
+import path from 'path';
+import { serve } from './serve.mjs';
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const [img, dir = '.'] = process.argv.slice(2);
+const site = await serve();
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
+const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+const errs = [];
+page.on('pageerror', e => errs.push(e.message));
+page.on('console', m => { if (m.type() === 'error' && !/fonts\.googleapis|ERR_/.test(m.text())) errs.push(m.text()); });
+await page.goto(site.url + 'slides.html');
+await page.setInputFiles('#pick', img);
+await page.waitForFunction(() => document.getElementById('lyricIn').value.length > 0, null, { timeout: 150000 });
+await page.waitForTimeout(500);
+const t0 = Date.now();
+await page.click('#tgEngrave');
+await page.waitForFunction(() => document.querySelector('#out .slide') && !document.getElementById('save').disabled, null, { timeout: 30000 });
+await page.waitForTimeout(1500);
+const info = await page.evaluate(() => ({ n: document.querySelectorAll('#out .slide').length, bad: document.querySelectorAll('#out .bad').length, msg: document.getElementById('msg').textContent, sp: window.__sp }));
+console.log(JSON.stringify(info), (Date.now() - t0) + 'ms');
+const n = info.n;
+for (let i = 0; i < n; i++) {
+  const data = await page.evaluate(i => { const c = document.querySelectorAll('#out .slide canvas')[i]; const o = document.createElement('canvas'); o.width = c.width; o.height = c.height; const x = o.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, o.width, o.height); x.drawImage(c, 0, 0); return o.toDataURL('image/png'); }, i);
+  fs.writeFileSync(path.join(dir, `${process.env.PFX || "eng"}_${i}.png`), Buffer.from(data.split(',')[1], 'base64'));
+}
+await page.locator('#out').screenshot({ path: path.join(dir, 'eng_view.png') });
+console.log('errors', errs);
+await browser.close(); site.close && site.close();
+process.exit(0);

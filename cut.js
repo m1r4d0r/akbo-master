@@ -1044,8 +1044,7 @@
     // 머리나 임시표가 있는 열은 흐린 그림에서 이웃 열과 똑같이 생겼어도 겹치면 옆으로 퍼져 보이므로 뺀다:
     // 읽어 낸 머리 가까이의 열, 그리고 세로로 길게 이어진 획이 있는 열
     const TALL = 0.72 * SP, NEAR = 0.6 * SP;
-    // loose: 왼쪽 열과 똑같지 않아도 된다(기운 가로대 밑처럼 똑같은 열이 하나도 없을 때. 늘이면 가로대가 살짝 계단 져 보인다)
-    const alike = (i, loose) => {
+    const alike = i => {
       if (bx[i] < 0 || bx[i - 1] < 0 || bs[i] !== bs[i - 1]) return false;
       const g = ln.segs[bs[i]];
       if (g.fixed) return false;
@@ -1053,21 +1052,23 @@
       let run = 0;
       for (let y = g.ya; y <= g.yb; y++) {
         const o = y * W + bx[i];
-        if (!loose && sym[o] !== sym[o - 1]) return false;
+        if (sym[o] !== sym[o - 1]) return false;
         run = sym[o] ? run + 1 : 0;
         if (run > TALL) return false;
       }
       return true;
     };
-    // 머리 가까이가 아닌 열에서 가장 길게 이어진 세로 잉크(늘일 열을 고르는 마지막 수단). 늘이면 안 되는 열이면 -1
-    const tallest = i => {
+    // 늘일 열을 고르는 마지막 수단: 머리에서 한 칸쯤(FAR) 떨어진 열의 잉크 양(오선을 걷어 낸 짙기 그림 bare의 합, 흐린 테두리까지).
+    // 늘이면 안 되는 열이면 -1. 머리의 흐린 테두리가 걸친 열을 늘이면 음표 사이에 회색 가로줄이 생기므로 짙기로 잰다
+    const FAR = 0.9 * SP, bare = model.bare;
+    const inkOf = i => {
       if (bx[i] < 0 || bx[i - 1] < 0 || bs[i] !== bs[i - 1]) return -1;
       const g = ln.segs[bs[i]];
       if (g.fixed) return -1;
-      for (const hx of systems[g.sys].heads) if (Math.abs(hx - bx[i]) <= NEAR) return -1;
-      let run = 0, top = 0;
-      for (let y = g.ya; y <= g.yb; y++) { run = sym[y * W + bx[i]] ? run + 1 : 0; if (run > top) top = run; }
-      return top;
+      for (const hx of systems[g.sys].heads) if (Math.abs(hx - bx[i]) <= FAR) return -1;
+      let sum = 0;
+      for (let y = g.ya; y <= g.yb; y++) sum += bare[y * W + bx[i]];
+      return sum;
     };
     // 덩이 가운데에서 다음 덩이 가운데까지를 한 구간으로 보고, 구간마다 필요한 너비를 맞춘다
     const GAPE = Math.round(0.7 * SP);
@@ -1088,11 +1089,10 @@
       // 빈칸이 없는 구간(기둥을 잇는 가로대 밑처럼 음표가 빽빽한 곳)은 옆 열과 똑같이 생긴 열을 겹쳐 늘인다
       const twins = [];
       if (!runs.length && extra) for (let i = p + 1; i < q; i++) if (alike(i)) twins.push(i);
-      if (!runs.length && extra && !twins.length) for (let i = p + 1; i < q; i++) if (alike(i, true)) twins.push(i);
-      // 그래도 없으면(흐린 그림을 키워 가로대가 두꺼운 곳) 머리에서 떨어진 열 가운데 세로 잉크가 가장 짧은 열 몇 개를 늘인다
+      // 그래도 없으면(기운 가로대 밑, 흐린 그림을 키워 가로대가 두꺼운 곳) 머리에서 떨어진 열 가운데 잉크가 가장 적은 열 몇 개를 늘인다
       if (!runs.length && extra && !twins.length) {
         const cand = [];
-        for (let i = p + 1; i < q; i++) { const t = tallest(i); if (t >= 0) cand.push([t, i]); }
+        for (let i = p + 1; i < q; i++) { const t = inkOf(i); if (t >= 0) cand.push([t, i]); }
         cand.sort((a, b) => a[0] - b[0]);
         for (const [, i] of cand.slice(0, 3).sort((a, b) => a[1] - b[1])) twins.push(i);
       }
@@ -1141,7 +1141,11 @@
         if (move) for (const c of cl) c.X += move;
       }
     }
-    ln.bx = Int32Array.from(bx); ln.bs = Uint8Array.from(bs); ln.cols = Int32Array.from(cols); ln.clusters = cl;
+    // 늘이려고 되풀이한 열(바로 앞과 같은 바탕 열). 그릴 때 이런 열에는 기호의 잉크만 옮긴다(render의 copyAt): 오선을 걷어 낸 자리의
+    // 회색 부스러기나 머리의 흐린 테두리를 여러 번 되풀이하면 음표 사이에 회색 가로줄로 보이기 때문이다
+    const dup = new Uint8Array(cols.length);
+    for (let u = 1; u < cols.length; u++) dup[u] = cols[u] === cols[u - 1] ? 1 : 0;
+    ln.bx = Int32Array.from(bx); ln.bs = Uint8Array.from(bs); ln.cols = Int32Array.from(cols); ln.dup = dup; ln.fx = Uint8Array.from(fixed); ln.clusters = cl;
     ln.up = up; ln.dn = dn; ln.lead = lead; ln.lyrH = lyrH; ln.f = f; ln.fit = fit;
     ln.width = cols.length; ln.height = up + dn + (lyrH ? lead + lyrH : 0);
     return ln;
@@ -1887,7 +1891,7 @@
   // opt.glyph(글자열, 글자 크기 화소): 새로 쓸 가사를 그린 {alpha, w, h}(위 끝이 글자 칸의 위 끝)
   function render(model, pl, index, opt) {
     opt = opt || {};
-    const { g0, bare, text, W, SP, black, white, em } = model;
+    const { g0, bare, sym, text, W, SP, black, white, em } = model;
     const s = pl.scales[index] || pl.scale, span = Math.max(1, white - black), hide = opt.chords ? model.mark : text;
     const A = new Float32Array(OUT_W * OUT_H);
     // 그림의 짙기(0~1). 가려 둔 글자는 비운다. plain: 오선을 걷어 낸 그림에서 가져온다(오선은 따로 긋는다)
@@ -1922,12 +1926,28 @@
       const dw = spots[li].w, cols = ln.cols, last = cols.length - 1, bx = ln.bx, bs = ln.bs, segs = ln.segs;
       const dx0 = spots[li].x, top = spots[li].y, sh = Math.round((ln.up + ln.dn) * s);
       // 줄의 바탕 그림(오선은 뺀 것): 열 u, 오선 맨 윗줄에서 r - ln.up만큼 내려간 자리의 짙기. 닫는 세로줄은 오선 높이만큼만 긋는다
+      // 되풀이한 열의 짙기: 기호가 없는 열(빈칸)은 비우고, 기호가 있는 열은 기호의 잉크만 옮긴다.
+      // 다만 오선의 두께 안에 다 들어가는 잉크(오선을 걷고 남은 부스러기)는 뺀다. 가로대처럼 오선보다 두꺼워 위아래로 삐져나오는 잉크는 둔다
+      const reach = Math.round(0.8 * SP);
+      const copyAt = (c, yy, g) => {
+        const x = bx[c], i = yy * W + x;
+        if (!ln.fx[c] || !sym[i]) return 0;
+        const st = model.systems[g.sys].st, h = (st.t || 2) / 2 + 1.5;
+        for (const ly of st.lines) {
+          if (Math.abs(yy - ly) > h) continue;
+          let a = yy, b = yy;
+          while (a > yy - reach && sym[(a - 1) * W + x]) a--;
+          while (b < yy + reach && sym[(b + 1) * W + x]) b++;
+          if (a >= ly - h && b <= ly + h) return 0;
+        }
+        return dark(x, yy, true);
+      };
       const gw = last + 1, gh = ln.up + ln.dn + 2, G = new Float32Array(gw * gh);
       for (let u = 0; u < gw; u++) {
         const c = cols[u], g = segs[bs[c]];
         for (let r = 0; r < gh; r++) {
           const ry = r - ln.up, yy = g.top + ry;
-          G[r * gw + u] = bx[c] < 0 ? (ry >= 0 && ry <= g.sh ? 1 : 0) : yy < g.ya || yy > g.yb ? 0 : dark(bx[c], yy, true);
+          G[r * gw + u] = bx[c] < 0 ? (ry >= 0 && ry <= g.sh ? 1 : 0) : yy < g.ya || yy > g.yb ? 0 : ln.dup && ln.dup[u] ? copyAt(c, yy, g) : dark(bx[c], yy, true);
         }
       }
       // 곡선 보간을 가로 먼저(바탕 그림의 줄마다), 그다음 세로로 나눠 한다. 더하는 차례가 같아 값은 한꺼번에 할 때와 똑같고, 셈은 훨씬 적다.
@@ -1985,6 +2005,12 @@
       }
     });
     if (opt.title) stamp(opt.title, opt.title.x, opt.title.y);
+    return compose(A, opt);
+  }
+
+  // 잉크의 짙기(A, 0~1)에 테두리와 색을 입혀 RGBA로. opt.outline 테두리 두께, opt.invert 검은 바탕용 흰 잉크
+  function compose(A, opt) {
+    opt = opt || {};
     const out = new Uint8ClampedArray(OUT_W * OUT_H * 4);
     const r = opt.outline == null ? 4 : opt.outline, ink = opt.invert ? 255 : 0, edge = 255 - ink;
     let dist = null;
@@ -2005,7 +2031,7 @@
     return out;
   }
 
-  const SheetCut = { OUT_W, OUT_H, CONTENT_TOP, read, plan, planScript, tracksOf, locate, place, render, parseLyrics, draft, repage, autoRepeats };
+  const SheetCut = { OUT_W, OUT_H, CONTENT_TOP, read, plan, planScript, tracksOf, locate, place, render, compose, parseLyrics, draft, repage, autoRepeats };
   if (typeof module !== 'undefined' && module.exports) module.exports = SheetCut;
   else root.SheetCut = SheetCut;
 })(typeof self !== 'undefined' ? self : this);

@@ -184,3 +184,5 @@
 }
 @media (max-width: 820px) { .cutting .drawer { padding-inline: 12px; } }
 @media (max-width: 560px) { .drawer .slide { flex-basis: 100%; } }
+/* 다시 그린 장에서 박자가 맞지 않는 마디 */
+.slide .bad { position: absolute; pointer-events: auto; border: 2px solid #e5484d; background: color-mix(in srgb, #e5484d 12%, transparent); border-radius: 4px; }

@@ -1,0 +1,474 @@
+/* 음표로 다시 그리기(시험): 엔진이 읽은 음표(omr.js recognize의 결과)와 악보에서 읽은 가사(cut.js 모델의 가사 덩이)로
+   장을 새로 그린다. 원본 그림을 늘이지 않으므로 가사가 음표마다 맞고, 늘인 자리의 찌꺼기도 없다.
+   대신 잘못 읽은 음은 그대로 틀린 음으로 그려지므로, 박자가 맞지 않는 마디를 따로 알린다(bad).
+   build → plan → render 차례로 쓴다. 그리는 것은 캔버스이므로 브라우저에서만 돈다. */
+(function (root) {
+  'use strict';
+  const OUT_W = 1920, OUT_H = 1080, TITLE_TOP = 196, TOP = 60, BOTTOM = 60, MX = 64;
+  // 음자리표 모양(app.js와 같은 것, 오선 간격 10 기준)
+  const CLEF_D = 'M12 53C12 48 19 47 20 53C21 59 14 63 9 60C3 56 3 46 9 38C14 31 21 24 20 13C19.5 6 15 4 14 11C13 18 15 40 17 64C18 71 11 74 8 69';
+  const FCLEF_D = 'M6 12C6 4 21 1 22 12C23 24 12 33 2 38';
+  const SHARP_ORDER = [3, 0, 4, 1, 5, 2, 6], FLAT_ORDER = [6, 2, 5, 1, 4, 0, 3];
+  const KEY_SHARP = [10, 7, 11, 8, 5, 9, 6], KEY_FLAT = [6, 9, 5, 8, 4, 7, 3];
+  const EPS = 1e-6;
+  const mod7 = n => ((n % 7) + 7) % 7;
+
+  function keyAlter(f) {
+    const alt = [0, 0, 0, 0, 0, 0, 0];
+    for (let i = 0; i < Math.abs(f); i++) { if (f > 0) alt[SHARP_ORDER[i]] = 1; else alt[FLAT_ORDER[i]] = -1; }
+    return alt;
+  }
+  // 길이(4분음표 = 1)를 음표 모양으로: 기본 길이와 점 수. 그릴 수 없는 길이면 null
+  function shape(d) {
+    for (const base of [4, 2, 1, 0.5, 0.25, 0.125]) for (const [dots, m] of [[0, 1], [1, 1.5], [2, 1.75]]) if (Math.abs(base * m - d) < EPS) return { base, dots };
+    return null;
+  }
+
+  // 글자 자리(xs)를 음표 자리(os)에 차례를 지키며 짝짓는다. 음표를 건너뛰는 것(한 글자를 여러 음에 늘여 부름)은 싸고,
+  // 글자를 버리는 것은 비싸다. 돌려주는 것: 글자마다 짝지은 음표의 번호(못 지으면 -1)
+  function align(xs, os, SP) {
+    const n = xs.length, m = os.length, INF = 1e9;
+    const C = [], B = [];
+    for (let i = 0; i <= n; i++) { C.push(new Float64Array(m + 1).fill(INF)); B.push(new Int8Array(m + 1)); }
+    C[0][0] = 0;
+    for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) {
+      const c = C[i][j];
+      if (c >= INF) continue;
+      if (i < n && j < m) { const v = c + Math.min(6, Math.abs(xs[i] - os[j]) / SP); if (v < C[i + 1][j + 1]) { C[i + 1][j + 1] = v; B[i + 1][j + 1] = 1; } }
+      if (j < m) { const v = c + 0.4; if (v < C[i][j + 1]) { C[i][j + 1] = v; B[i][j + 1] = 2; } }
+      if (i < n) { const v = c + 4; if (v < C[i + 1][j]) { C[i + 1][j] = v; B[i + 1][j] = 3; } }
+    }
+    const pick = new Array(n).fill(-1);
+    for (let i = n, j = m; i > 0 || j > 0;) {
+      const b = B[i][j];
+      if (b === 1) { pick[i - 1] = j - 1; i--; j--; } else if (b === 2) j--; else i--;
+    }
+    return pick;
+  }
+
+  /* ---------- 1. 읽은 결과를 그릴 악보로 ---------- */
+  // R: OMR.recognize의 결과, model: SheetCut.read의 모델(가사를 읽은 뒤면 글자도 쓴다), Cut: SheetCut
+  function build(R, model, Cut) {
+    const SP = model.SP, [beats, unit] = R.meter, L = beats * 4 / unit;
+    const systems = model.systems, kalt = keyAlter(R.fifths);
+    const sysOf = y => { let best = 0, d = Infinity; systems.forEach((s, i) => { const v = Math.abs(y - (s.top + s.bottom) / 2); if (v < d) { d = v; best = i; } }); return best; };
+    const part = R.parts[0];
+    const lines = systems.map(() => ({ bars: [], rows: 0 }));
+    const all = [];
+    part.bars.forEach((bar, bi) => {
+      if (bar.absent || !bar._at || !bar.ev.length) return;
+      const ev = bar.ev.map((e, i) => {
+        const raw = (bar._events && bar._events[i]) || {}, sh = shape(e.d);
+        const heads = e.rest ? [] : (e.chord || [{ s: e.s, alt: e.alt }]).map(h => ({ s: h.s, alt: h.alt || 0, show: null }));
+        return { rest: !!e.rest, heads, d: e.d, base: sh ? sh.base : null, dots: sh ? sh.dots : 0, tie: !!e.tie, tiedIn: !!raw.tiedIn, x: raw.x != null ? raw.x : 0, lyr: [], beam: null };
+      });
+      const b = { n: bi + 1, ev, sum: bar.sum, repStart: !!bar.repStart, repEnd: !!bar.repEnd, final: !!bar.final, ending: bar.ending || 0, off: 0, ok: true };
+      lines[sysOf((bar._at.top + bar._at.bottom) / 2)].bars.push(b);
+      all.push(b);
+    });
+
+    // 박자 검사: 마디의 길이 합이 박자와 같아야 한다. 못갖춘마디(첫 마디·끝 마디)와, 단 끝에서 둘로 나뉜 마디(두 조각의 합이 한 마디)는 괜찮다
+    const full = b => Math.abs(b.sum - L) < EPS;
+    all.forEach((b, i) => {
+      const prev = all[i - 1], next = all[i + 1];
+      const pair = (prev && !full(prev) && Math.abs(prev.sum + b.sum - L) < EPS) || (next && !full(next) && Math.abs(next.sum + b.sum - L) < EPS);
+      const edge = (i === 0 || i === all.length - 1 || b.repEnd) && b.sum < L + EPS;
+      b.ok = b.ev.length > 0 && b.ev.every(e => e.base) && (full(b) || pair || edge);
+      // 박을 셀 자리: 못갖춘마디와 나뉜 마디의 뒤 조각은 마디 중간에서 시작한다
+      if (!full(b) && b.sum < L) b.off = prev && !full(prev) && Math.abs(prev.sum + b.sum - L) < EPS ? prev.sum : i === 0 ? L - b.sum : 0;
+    });
+
+    // 임시표: 조표와 그 마디에서 앞서 나온 같은 자리의 음을 보고, 달라질 때만 적는다
+    for (const b of all) {
+      const now = new Map();
+      for (const e of b.ev) for (const h of e.heads) {
+        const cur = now.has(h.s) ? now.get(h.s) : kalt[mod7(h.s)];
+        if (h.alt !== cur && !e.tiedIn) h.show = h.alt;
+        now.set(h.s, h.alt);
+      }
+    }
+
+    // 빔: 한 박 안에서 이어지는 8분음표보다 짧은 음들
+    const beat = unit === 8 ? 1.5 : unit === 2 ? 2 : 1;
+    for (const b of all) {
+      let t = b.off, cur = null;
+      for (const e of b.ev) {
+        const k = Math.floor((t + EPS) / beat), end = t + e.d;
+        const can = !e.rest && e.base && e.base <= 0.5 && Math.floor((end - EPS) / beat) === k;
+        if (can && cur && cur.k === k) cur.list.push(e);
+        else { if (cur && cur.list.length > 1) for (const q of cur.list) q.beam = cur; cur = can ? { k, list: [e] } : null; }
+        t = end;
+      }
+      if (cur && cur.list.length > 1) for (const q of cur.list) q.beam = cur;
+    }
+
+    // 가사: 단마다 가사 줄(1절·2절)의 글자 자리를 그 단의 음표(붙임줄로 이어 받는 음은 빼고)에 짝짓는다
+    for (const t of Cut.tracksOf(model)) {
+      const ln = lines[t.sys], on = [];
+      for (const b of ln.bars) for (const e of b.ev) if (!e.rest && !e.tiedIn) on.push(e);
+      on.sort((a, b) => a.x - b.x);
+      const pick = align(t.slots.map(q => q.x), on.map(e => e.x), SP);
+      pick.forEach((j, i) => { if (j >= 0) on[j].lyr[t.row] = t.slots[i].ch || ''; });
+      // 짝을 못 지은 글자(음표보다 글자가 많은 자리)는 버리지 않고 가까운 쪽 이웃 글자에 붙인다
+      pick.forEach((j, i) => {
+        if (j >= 0 || !t.slots[i].ch) return;
+        let a = i - 1, b = i + 1;
+        while (a >= 0 && pick[a] < 0) a--;
+        while (b < pick.length && pick[b] < 0) b++;
+        const x = t.slots[i].x, da = a >= 0 ? x - t.slots[a].x : Infinity, db = b < pick.length ? t.slots[b].x - x : Infinity;
+        if (da === Infinity && db === Infinity) return;
+        if (da <= db) { const e = on[pick[a]]; e.lyr[t.row] = (e.lyr[t.row] || '') + t.slots[i].ch; }
+        else { const e = on[pick[b]]; e.lyr[t.row] = t.slots[i].ch + (e.lyr[t.row] || ''); }
+      });
+      ln.rows = Math.max(ln.rows, t.row + 1);
+    }
+    return { meter: R.meter, L, fifths: R.fifths, clef: part.clef || 'G', lines: lines.filter(l => l.bars.length), bars: all, bad: all.filter(b => !b.ok).map(b => b.n) };
+  }
+
+  /* ---------- 2. 장 짜기 ---------- */
+  let pen = null;
+  const penCtx = () => {
+    if (!pen) { const cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(8, 8) : document.createElement('canvas'); pen = cv.getContext('2d'); }
+    return pen;
+  };
+  const FACE = '"Gowun Batang", "Nanum Myeongjo", "AppleMyungjo", "Batang", serif';
+  // 글의 폭(글자 크기 1 기준)
+  function measureWith(face) {
+    const memo = new Map();
+    return s => {
+      let w = memo.get(s);
+      if (w == null) { const c = penCtx(); c.font = `700 100px ${face}`; w = c.measureText(s).width / 100; memo.set(s, w); }
+      return w;
+    };
+  }
+  // 음의 오선 위 높이: 윗줄에서 아래로 몇 칸(오선 간격 단위)인가
+  const topStep = clef => (clef === 'F' ? -2 : 10);
+
+  // 줄 하나의 가로 짜임(모두 오선 간격 단위). first: 박자표를 적는 첫 줄
+  function measureLine(score, ln, first, F, width) {
+    const fifths = Math.abs(score.fifths), top = topStep(score.clef);
+    const prefix = 0.8 + 2.6 + (fifths ? 0.4 + 0.95 * fifths : 0) + (first ? 2.4 : 0.6);
+    let fixed = prefix, flex = 0;
+    const bars = ln.bars.map(b => {
+      const lead = 1.2 + (b.repStart ? 1.2 : 0), tail = 0.5 + (b.repEnd ? 1.3 : b.final ? 0.6 : 0);
+      const ev = b.ev.map(e => {
+        const acc = e.heads.some(h => h.show != null) ? 1.2 : 0;
+        const nat = 1.25 + 2.1 * Math.sqrt(Math.min(e.d, 4));
+        let need = 1.6 + e.dots * 0.6;
+        for (const s of e.lyr) if (s) need = Math.max(need, width(s) * F + 0.55);
+        const w = Math.max(nat, need);
+        fixed += acc; flex += w;
+        return { e, acc, w };
+      });
+      fixed += lead + tail;
+      return { b, lead, tail, ev };
+    });
+    // 위아래로 차지하는 높이(윗줄에서 위로 above, 아랫줄에서 아래로 below)
+    let hi = 0, lo = 4;
+    for (const b of ln.bars) for (const e of b.ev) {
+      if (e.rest) continue;
+      const ys = e.heads.map(h => (top - h.s) / 2), up = stemUp(e, score.clef);
+      const y0 = Math.min(...ys), y1 = Math.max(...ys);
+      hi = Math.min(hi, y0 - 0.6, e.base < 4 && up ? y0 - 3.5 : 0);
+      lo = Math.max(lo, y1 + 0.6, e.base < 4 && !up ? y1 + 3.5 : 4);
+    }
+    const above = Math.max(ln.bars.some(b => b.ending) ? 3.4 : 2.2, -hi + 0.4), below = Math.max(1.4, lo - 4 + 0.6);
+    return { ln, first, prefix, fixed, flex, bars, above, below, rows: ln.rows, height: above + 4 + below + ln.rows * F * 1.32 };
+  }
+  // 기둥 방향: 머리들이 가운데 줄(세 번째 줄)보다 아래면 위로
+  function stemUp(e, clef) {
+    if (e.beam && e.beam.up != null) return e.beam.up;
+    const mid = topStep(clef) - 4, avg = e.heads.reduce((a, h) => a + h.s, 0) / e.heads.length;
+    return avg < mid;
+  }
+
+  // opt: lines 장당 줄 수, staff 오선 크기(1이 가장 큼), lyric 가사 크기, face 가사 글꼴, titled 첫 장에 제목이 있는지, shift 위아래로 옮길 만큼
+  function plan(score, opt) {
+    opt = opt || {};
+    const per = Math.max(1, Math.min(4, opt.lines || 2)), F = 0.95 * (opt.lyric || 1.6), width = opt.measure || measureWith(opt.face || FACE);
+    // 빔의 기둥 방향은 무리 전체로 정한다
+    for (const b of score.bars) for (const e of b.ev) if (e.beam && e.beam.up == null) {
+      const hs = e.beam.list.flatMap(q => q.heads.map(h => h.s)), mid = topStep(score.clef) - 4;
+      e.beam.up = hs.reduce((a, s) => a + s, 0) / hs.length < mid;
+    }
+    const lines = score.lines.map((ln, i) => measureLine(score, ln, i === 0, F, width));
+    const pages = [];
+    for (let i = 0; i < lines.length; i += per) pages.push(lines.slice(i, i + per));
+    // 오선 간격(화소): 모든 장이 같은 크기가 되도록, 가장 빡빡한 장과 줄에 맞춘다
+    const GAP = 1.8, availW = OUT_W - 2 * MX;
+    let sp = 40 * (opt.staff || 1);
+    pages.forEach((pg, p) => {
+      const availH = OUT_H - (p === 0 && opt.titled ? TITLE_TOP : TOP) - BOTTOM;
+      const h = pg.reduce((a, l) => a + l.height, 0) + GAP * (pg.length - 1);
+      sp = Math.min(sp, availH / h);
+      for (const l of pg) sp = Math.min(sp, availW / (l.fixed + l.flex));
+    });
+    const out = pages.map((pg, p) => {
+      const top0 = p === 0 && opt.titled ? TITLE_TOP : TOP, availH = OUT_H - top0 - BOTTOM;
+      const used = (pg.reduce((a, l) => a + l.height, 0) + GAP * (pg.length - 1)) * sp;
+      let y = top0 + Math.max(0, (availH - used) / 2) + (opt.shift || 0);
+      const boxes = [];
+      const placed = pg.map(l => {
+        // 남는 가로는 음 사이에 나눠 준다(너무 많이 늘이지는 않는다: 짧은 끝 줄)
+        const k = Math.min(1.9, (availW / sp - l.fixed) / l.flex);
+        const y0 = y + l.above * sp;
+        let x = MX + l.prefix * sp;
+        const bars = l.bars.map(B => {
+          const x0 = x;
+          x += B.lead * sp;
+          const ev = B.ev.map(E => { x += E.acc * sp; const hx = x + 0.65 * sp; x += E.w * k * sp; return { e: E.e, hx }; });
+          x += B.tail * sp;
+          if (!B.b.ok) boxes.push({ n: B.b.n, x: x0, y: y0 - 1.6 * sp, w: x - x0, h: 7.2 * sp });
+          return { b: B.b, x0, x1: x, ev };
+        });
+        const row0 = y0 + (4 + l.below) * sp;
+        y += (l.height + GAP) * sp;
+        return { src: l, y0, x0: MX, x1: x, bars, rowY: r => row0 + (r + 0.86) * F * 1.32 * sp, first: l.first };
+      });
+      return { lines: placed, boxes, key: 'E' + p };
+    });
+    return { engraved: true, sp, F, face: opt.face || FACE, pages: out, slides: out.map(pg => pg.lines.map((ln, i) => ({ key: pg.key + '.' + i }))), bad: score.bad };
+  }
+
+  /* ---------- 3. 그리기 ---------- */
+  // 한 장을 그려 잉크의 짙기(0~1, 1920×1080)를 돌려준다. 바탕색·테두리는 SheetCut.compose가 입힌다
+  function render(score, pl, index, opt) {
+    opt = opt || {};
+    const cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(OUT_W, OUT_H) : Object.assign(document.createElement('canvas'), { width: OUT_W, height: OUT_H });
+    const c = cv.getContext('2d', { willReadFrequently: true });
+    c.fillStyle = c.strokeStyle = '#000';
+    const pg = pl.pages[index], sp = pl.sp, top = topStep(score.clef);
+    if (pg) for (const L of pg.lines) drawLine(c, score, pl, L, sp, top);
+    const d = c.getImageData(0, 0, OUT_W, OUT_H).data, A = new Float32Array(OUT_W * OUT_H);
+    for (let i = 0; i < A.length; i++) A[i] = d[i * 4 + 3] / 255;
+    const t = opt.title;
+    if (t) for (let j = 0; j < t.h; j++) for (let i = 0; i < t.w; i++) {
+      const ox = t.x + i, oy = t.y + j;
+      if (ox < 0 || ox >= OUT_W || oy < 0 || oy >= OUT_H) continue;
+      const o = oy * OUT_W + ox, a = t.alpha[j * t.w + i];
+      if (a > A[o]) A[o] = a;
+    }
+    return A;
+  }
+
+  function drawLine(c, score, pl, L, sp, top) {
+    const y0 = L.y0, Y = s => y0 + (top - s) / 2 * sp;
+    const xEnd = L.x1;
+    // 음표(흰 머리의 속은 지우므로 오선보다 먼저 그린다)
+    const all = L.bars.flatMap(B => B.ev);
+    all.forEach((q, i) => drawEvent(c, score, q, all, i, sp, Y, y0, xEnd));
+    // 빔
+    const seen = new Set();
+    for (const q of all) if (q.e.beam && !seen.has(q.e.beam)) { seen.add(q.e.beam); drawBeam(c, q.e.beam, all, sp, Y, top); }
+    // 오선
+    c.lineWidth = Math.max(1.2, 0.11 * sp);
+    for (let k = 0; k < 5; k++) { const y = Math.round(y0 + k * sp) + 0.5; c.beginPath(); c.moveTo(L.x0, y); c.lineTo(xEnd, y); c.stroke(); }
+    // 음자리표·조표·박자표
+    let x = L.x0 + 0.8 * sp;
+    c.save();
+    if (score.clef === 'F') {
+      c.translate(x, y0); c.scale(sp / 10, sp / 10); c.lineWidth = 3.4; c.lineCap = 'round'; c.stroke(new Path2D(FCLEF_D));
+      c.beginPath(); c.arc(6, 12, 3.2, 0, 7); c.arc(27, 5, 2, 0, 7); c.fill(); c.beginPath(); c.arc(27, 15, 2, 0, 7); c.fill();
+    } else {
+      c.translate(x - 0.2 * sp, y0 - 2 * sp); c.scale(sp / 10, sp / 10); c.lineWidth = 2.6; c.lineCap = 'round'; c.lineJoin = 'round'; c.stroke(new Path2D(CLEF_D));
+      c.beginPath(); c.arc(9.5, 68, 2.6, 0, 7); c.fill();
+    }
+    c.restore();
+    x += 2.6 * sp;
+    const f = score.fifths, shift = score.clef === 'F' ? -14 : 0;
+    if (f) { x += 0.4 * sp; for (let i = 0; i < Math.abs(f); i++) { const s = (f > 0 ? KEY_SHARP : KEY_FLAT)[i] + shift; drawAcc(c, x + (i + 0.5) * 0.95 * sp, Y(s), f > 0 ? 1 : -1, sp); } x += 0.95 * Math.abs(f) * sp; }
+    if (L.first) {
+      c.font = `700 ${2.3 * sp}px Georgia, "Times New Roman", serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+      const tx = x + 1.2 * sp;
+      c.fillText(String(score.meter[0]), tx, y0 + 1.05 * sp); c.fillText(String(score.meter[1]), tx, y0 + 3.05 * sp);
+    }
+    // 마디줄·도돌이·괄호
+    L.bars.forEach((B, bi) => {
+      const b = B.b;
+      if (b.repStart) { thick(c, B.x0 + 0.1 * sp, y0, sp); thin(c, B.x0 + 0.75 * sp, y0, sp); dots(c, B.x0 + 1.25 * sp, y0, sp); }
+      const xb = B.x1;
+      if (b.repEnd) { dots(c, xb - 1.3 * sp, y0, sp); thin(c, xb - 0.8 * sp, y0, sp); thick(c, xb - 0.2 * sp, y0, sp); }
+      else if (b.final && bi === L.bars.length - 1 && B === L.bars[L.bars.length - 1] && b === score.bars[score.bars.length - 1]) { thin(c, xb - 0.8 * sp, y0, sp); thick(c, xb - 0.2 * sp, y0, sp); }
+      else thin(c, xb - 0.06 * sp, y0, sp);
+      if (b.ending && (bi === 0 || L.bars[bi - 1].b.ending !== b.ending)) {
+        let e = bi; while (e + 1 < L.bars.length && L.bars[e + 1].b.ending === b.ending) e++;
+        const yv = y0 - 2.6 * sp, x0 = B.x0 + 0.2 * sp, x1 = L.bars[e].x1 - 0.4 * sp;
+        c.lineWidth = 0.12 * sp; c.beginPath(); c.moveTo(x0, yv + 1.6 * sp); c.lineTo(x0, yv); c.lineTo(x1, yv); if (b.ending === 1) c.lineTo(x1, yv + 1.6 * sp); c.stroke();
+        c.font = `700 ${1.3 * sp}px Georgia, serif`; c.textAlign = 'left'; c.textBaseline = 'top'; c.fillText(b.ending + '.', x0 + 0.35 * sp, yv + 0.25 * sp);
+      }
+    });
+    // 가사
+    c.font = `700 ${pl.F * sp}px ${pl.face}`; c.textAlign = 'center'; c.textBaseline = 'alphabetic';
+    for (let r = 0; r < L.src.rows; r++) {
+      const y = L.rowY(r);
+      let sung = false;
+      for (const q of all) {
+        const e = q.e;
+        if (e.rest || e.tiedIn) continue;
+        const s = e.lyr[r];
+        if (s) { c.fillText(s, q.hx, y); sung = true; }
+        // 앞 글자를 늘여 부르는 음: 짧은 줄표
+        else if (sung) c.fillRect(q.hx - 0.4 * sp, y - pl.F * sp * 0.36, 0.8 * sp, Math.max(2, 0.12 * sp));
+      }
+    }
+  }
+  const thin = (c, x, y0, sp) => c.fillRect(x - 0.07 * sp, y0, 0.14 * sp, 4 * sp);
+  const thick = (c, x, y0, sp) => c.fillRect(x - 0.25 * sp, y0, 0.5 * sp, 4 * sp);
+  const dots = (c, x, y0, sp) => { for (const k of [1.5, 2.5]) { c.beginPath(); c.arc(x, y0 + k * sp, 0.22 * sp, 0, 7); c.fill(); } };
+
+  // 올림표(1)·내림표(-1)·제자리표(0) 따위
+  function drawAcc(c, x, y, a, sp) {
+    c.save(); c.translate(x, y); c.scale(sp, sp);
+    if (a === 1 || a === 2) {
+      c.fillRect(-0.28, -1.25, 0.11, 2.6); c.fillRect(0.17, -1.4, 0.11, 2.6);
+      for (const dy of [-0.38, 0.42]) { c.beginPath(); c.moveTo(-0.55, dy + 0.12); c.lineTo(0.55, dy - 0.2); c.lineTo(0.55, dy + 0.05); c.lineTo(-0.55, dy + 0.37); c.fill(); }
+    } else if (a < 0) {
+      c.fillRect(-0.36, -1.8, 0.12, 2.3);
+      c.beginPath(); c.moveTo(-0.3, 0.5); c.bezierCurveTo(0.65, -0.05, 0.55, -0.95, -0.3, -0.25); c.lineTo(-0.3, -0.05); c.bezierCurveTo(0.3, -0.55, 0.35, 0.05, -0.3, 0.32); c.fill();
+    } else {
+      c.fillRect(-0.3, -1.3, 0.11, 1.9); c.fillRect(0.2, -0.6, 0.11, 1.9);
+      for (const dy of [-0.35, 0.35]) { c.beginPath(); c.moveTo(-0.3, dy + 0.05); c.lineTo(0.31, dy - 0.15); c.lineTo(0.31, dy + 0.08); c.lineTo(-0.3, dy + 0.28); c.fill(); }
+    }
+    c.restore();
+  }
+
+  function drawHead(c, x, y, sp, hollow, whole) {
+    c.save(); c.translate(x, y); c.rotate(whole ? 0 : -0.35);
+    const rx = (whole ? 0.8 : 0.64) * sp, ry = 0.44 * sp;
+    c.beginPath(); c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); c.fill();
+    if (hollow) {
+      c.globalCompositeOperation = 'destination-out';
+      c.beginPath();
+      if (whole) c.ellipse(0, 0, rx * 0.48, ry * 0.68, 1.0, 0, Math.PI * 2); else c.ellipse(0, 0, rx * 0.8, ry * 0.45, 0, 0, Math.PI * 2);
+      c.fill();
+    }
+    c.restore();
+  }
+
+  function drawEvent(c, score, q, all, i, sp, Y, y0, xEnd) {
+    const e = q.e, x = q.hx;
+    if (!e.base) {
+      // 그릴 수 없는 길이: 물음표만 둔다
+      c.font = `700 ${2 * sp}px Georgia, serif`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('?', x, y0 + 2 * sp);
+      return;
+    }
+    if (e.rest) { drawRest(c, x, y0, e, sp); return; }
+    const top = topStep(score.clef), up = stemUp(e, score.clef);
+    const hollow = e.base >= 2, whole = e.base >= 4;
+    const ss = e.heads.map(h => h.s).sort((a, b) => a - b);
+    // 덧줄
+    c.fillStyle = '#000';
+    const lw = Math.max(1.2, 0.12 * sp);
+    for (const s of [ss[0], ss[ss.length - 1]]) {
+      if (s <= top - 10) for (let k = top - 10; k >= s; k -= 2) c.fillRect(x - 1.05 * sp, Y(k) - lw / 2, 2.1 * sp, lw);
+      if (s >= top + 2) for (let k = top + 2; k <= s; k += 2) c.fillRect(x - 1.05 * sp, Y(k) - lw / 2, 2.1 * sp, lw);
+    }
+    // 2도로 붙은 머리는 기둥 건너편으로 비켜 놓는다(위로 올린 기둥이면 위 머리를 오른쪽, 내린 기둥이면 아래 머리를 왼쪽)
+    const side = new Map();
+    for (let k = 1; k < ss.length; k++) if (ss[k] - ss[k - 1] === 1 && !side.get(up ? ss[k - 1] : ss[k])) side.set(up ? ss[k] : ss[k - 1], true);
+    for (const h of e.heads) {
+      const y = Y(h.s), x = q.hx + (side.get(h.s) ? (up ? 1.2 : -1.2) * sp : 0);
+      drawHead(c, x, y, sp, hollow, whole);
+      if (h.show != null) drawAcc(c, x - 1.55 * sp, y, h.show, sp);
+      for (let k = 0; k < e.dots; k++) {
+        const onLine = (((top - h.s) % 2) + 2) % 2 === 0;
+        c.beginPath(); c.arc(x + (1.15 + 0.55 * k) * sp, onLine ? y - 0.5 * sp : y, 0.2 * sp, 0, 7); c.fill();
+      }
+    }
+    // 기둥과 깃발(빔에 묶인 음의 기둥은 빔을 그릴 때 긋는다)
+    if (!whole && !e.beam) {
+      const yHi = Y(ss[ss.length - 1]), yLo = Y(ss[0]);
+      const sx = up ? x + 0.58 * sp : x - 0.58 * sp;
+      let ye = up ? yHi - 3.4 * sp : yLo + 3.4 * sp;
+      const mid = y0 + 2 * sp;
+      if (up && ye > mid) ye = mid; if (!up && ye < mid) ye = mid;
+      c.fillRect(sx - 0.06 * sp, Math.min(ye, up ? yLo : yHi), 0.12 * sp, Math.abs((up ? yLo : yHi) - ye));
+      const n = e.base === 0.5 ? 1 : e.base === 0.25 ? 2 : e.base === 0.125 ? 3 : 0;
+      for (let k = 0; k < n; k++) drawFlag(c, sx, ye + (up ? 1 : -1) * k * 0.8 * sp, up, sp);
+    }
+    // 붙임줄: 다음 음까지(줄 끝이면 줄 끝까지)
+    if (e.tie) {
+      const nx = all[i + 1] ? all[i + 1].hx - 0.75 * sp : xEnd - 0.2 * sp, side = up ? 1 : -1;
+      for (const s of ss) {
+        const y = Y(s) + side * 0.65 * sp, x0 = x + 0.75 * sp, x1 = Math.max(x0 + sp, nx), h = Math.min(1.1, 0.25 + (x1 - x0) / sp * 0.08) * sp;
+        c.beginPath(); c.moveTo(x0, y);
+        c.bezierCurveTo(x0 + (x1 - x0) * 0.25, y + side * h, x1 - (x1 - x0) * 0.25, y + side * h, x1, y);
+        c.bezierCurveTo(x1 - (x1 - x0) * 0.25, y + side * (h - 0.22 * sp), x0 + (x1 - x0) * 0.25, y + side * (h - 0.22 * sp), x0, y);
+        c.fill();
+      }
+    }
+  }
+  function drawFlag(c, sx, ye, up, sp) {
+    const k = up ? 1 : -1;
+    c.beginPath(); c.moveTo(sx, ye);
+    c.bezierCurveTo(sx + 0.1 * sp, ye + k * 0.9 * sp, sx + 1.25 * sp, ye + k * 1.3 * sp, sx + 0.85 * sp, ye + k * 2.9 * sp);
+    c.bezierCurveTo(sx + 1.0 * sp, ye + k * 1.7 * sp, sx + 0.25 * sp, ye + k * 1.45 * sp, sx, ye + k * 1.25 * sp);
+    c.fill();
+  }
+  function drawRest(c, x, y0, e, sp) {
+    const m = y0 + 2 * sp;
+    c.save(); c.translate(x, m); c.scale(sp, sp); c.lineCap = 'round'; c.lineJoin = 'round';
+    if (e.base >= 4) c.fillRect(-0.6, -1, 1.2, 0.5);
+    else if (e.base >= 2) c.fillRect(-0.6, -0.5, 1.2, 0.5);
+    else if (e.base >= 1) {
+      c.lineWidth = 0.3; c.beginPath(); c.moveTo(-0.25, -1.5); c.lineTo(0.4, -0.65); c.lineTo(-0.25, 0.15); c.lineTo(0.4, 0.95); c.quadraticCurveTo(-0.45, 0.65, -0.05, 1.5); c.stroke();
+    } else {
+      const n = e.base === 0.5 ? 1 : e.base === 0.25 ? 2 : 3;
+      c.lineWidth = 0.13;
+      c.beginPath(); c.moveTo(0.45 + 0.0, -0.75); c.lineTo(-0.15 - 0.35 * (n - 1), 1.25 + 0.0); c.stroke();
+      for (let k = 0; k < n; k++) {
+        const dx = -0.35 * k, dy = 0.95 * k;
+        c.beginPath(); c.arc(-0.3 + dx, -0.7 + dy, 0.24, 0, 7); c.fill();
+        c.beginPath(); c.moveTo(-0.3 + dx, -0.55 + dy); c.quadraticCurveTo(0.1 + dx, -0.4 + dy, 0.45 + dx, -0.78 + dy); c.stroke();
+      }
+    }
+    for (let k = 0; k < e.dots; k++) { c.beginPath(); c.arc(1.0 + 0.5 * k, -0.5, 0.2, 0, 7); c.fill(); }
+    c.restore();
+  }
+  // 빔: 첫 음과 끝 음의 기둥 끝을 잇되 기울기를 누르고, 모든 기둥이 넉넉히 길게 올린다(내린다)
+  function drawBeam(c, beam, all, sp, Y, top) {
+    const qs = beam.list.map(e => all.find(q => q.e === e)).filter(Boolean);
+    if (qs.length < 2) return;
+    const up = beam.up, k = up ? -1 : 1;
+    const sxOf = q => q.hx + (up ? 0.58 : -0.58) * sp;
+    const tipOf = q => { const ss = q.e.heads.map(h => Y(h.s)); return up ? Math.min(...ss) : Math.max(...ss); };
+    const rootOf = q => { const ss = q.e.heads.map(h => Y(h.s)); return up ? Math.max(...ss) : Math.min(...ss); };
+    const a = qs[0], z = qs[qs.length - 1], xa = sxOf(a), xz = sxOf(z);
+    let ya = tipOf(a) + k * 3.3 * sp, yz = tipOf(z) + k * 3.3 * sp;
+    const slope = Math.max(-0.5 * sp, Math.min(0.5 * sp, (yz - ya) * 0.5));
+    const lineAt = (x, base) => base + slope * (x - xa) / Math.max(1, xz - xa);
+    // 가장 짧은 기둥도 2.6칸은 되게 빔 전체를 옮긴다
+    let base = (ya + yz) / 2 - slope / 2;
+    for (const q of qs) { const need = tipOf(q) + k * 2.6 * sp, at = lineAt(sxOf(q), base); if (up ? at > need : at < need) base += need - at; }
+    const mid = Y(top - 4);
+    for (const q of qs) { const at = lineAt(sxOf(q), base); if (up ? at > mid : at < mid) { base += mid - at; } }
+    const T = 0.48 * sp, G = 0.75 * sp;
+    for (const q of qs) {
+      const sx = sxOf(q), ye = lineAt(sx, base), yr = rootOf(q);
+      c.fillRect(sx - 0.06 * sp, Math.min(ye, yr), 0.12 * sp, Math.abs(yr - ye));
+    }
+    const levels = q => (q.e.base === 0.5 ? 1 : q.e.base === 0.25 ? 2 : 3);
+    const bar = (x0, x1, lv) => {
+      const off = -k * lv * G;
+      c.beginPath();
+      c.moveTo(x0 - 0.06 * sp, lineAt(x0, base) + off); c.lineTo(x1 + 0.06 * sp, lineAt(x1, base) + off);
+      c.lineTo(x1 + 0.06 * sp, lineAt(x1, base) + off - k * T); c.lineTo(x0 - 0.06 * sp, lineAt(x0, base) + off - k * T);
+      c.fill();
+    };
+    bar(xa, xz, 0);
+    for (let lv = 1; lv < 3; lv++) {
+      for (let i = 0; i < qs.length; i++) {
+        if (levels(qs[i]) <= lv) continue;
+        let j = i;
+        while (j + 1 < qs.length && levels(qs[j + 1]) > lv) j++;
+        if (j > i) bar(sxOf(qs[i]), sxOf(qs[j]), lv);
+        else { const sx = sxOf(qs[i]), dir = i === 0 ? 1 : -1; bar(Math.min(sx, sx + dir * 1.1 * sp), Math.max(sx, sx + dir * 1.1 * sp), lv); }
+        i = j;
+      }
+    }
+  }
+
+  const SheetEngrave = { build, plan, render, shape, align };
+  if (typeof module !== 'undefined' && module.exports) module.exports = SheetEngrave;
+  else root.SheetEngrave = SheetEngrave;
+})(typeof self !== 'undefined' ? self : this);
