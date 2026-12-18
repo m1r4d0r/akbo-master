@@ -768,7 +768,7 @@
       for (let k = i; k < j; k++) sum += tl[k].d;
       return sum;
     };
-    // 글자로 본 끊는 자리: 앞 글자가 말을 맺거나 잇는 어미이고 다음 글자가 조사(는·를·을·께)가 아니면 낱말이 끝난 자리다
+    // 글자로 본 끊는 자리: 앞 글자가 말을 맺거나 잇는 어미이고 다음 글자가 조사가 아니면 낱말이 끝난 자리다
     const chOf = t => [...(t.blob.text || '')][t.q] || '';
     // 조사로 보이는 글자: 는·를·을·께·의·에는 늘, 이·은은 받침 있는 글자 뒤에서
     const coda = ch => { const u = ch.charCodeAt(0) - 0xac00; return u >= 0 && u < 11172 && u % 28 > 0; };
@@ -1851,8 +1851,8 @@
       sum[c + 1] = sum[c] + Math.max(w + Math.min(run, tight), glyph);
     });
     // 실제로 그려 보니 넘친 줄(과 그 줄을 품는 줄)은 들어가지 않는 것으로 친다
-    const over = [];
-    const fits = (p, q) => sum[q] - sum[p] + preW <= room && !over.some(r => p <= r[0] && q >= r[1]);
+    const tooWide = [];
+    const fits = (p, q) => sum[q] - sum[p] + preW <= room && !tooWide.some(r => p <= r[0] && q >= r[1]);
     const est = (p, q) => 1.2 * (edge[q] - edge[p]) + preW;
     const layout = () => {
     start.set(hard.subarray(0, N));
@@ -1892,13 +1892,13 @@
     };
     layout();
     let text = write();
-    // 줄 너비 어림이 후해서 실제로 그린 줄이 넘치면, 어림을 조여 처음부터 다시 나눈다(넘친 줄만 쪼개면 구절이 어긋나기 쉽다)
+    // 줄 너비 어림이 후해서 실제로 그린 줄이 넘치면, 그 줄(과 그 줄을 품는 줄)을 빼고 처음부터 다시 나눈다(넘친 줄만 쪼개면 구절이 어긋나기 쉽다)
     for (let round = 0; round < 6; round++) {
       const pl = plan(model, Object.assign({}, opt, { text }));
       if (!pl.fit) break;
       const wide = pl.lines.filter(ln => ln.typed >= 0 && ln.width * pl.scaleH / roomW > 1).map(ln => pl.fit.rows[ln.typed]).filter(r => r && r.to - r.from >= 2);
       if (!wide.length) break;
-      for (const r of wide) over.push([r.from, r.to]);
+      for (const r of wide) tooWide.push([r.from, r.to]);
       layout(); text = write();
     }
     // 살펴보기(slides.html?debug): 글자 자리마다 끊는 값과 고른 줄 끝

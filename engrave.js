@@ -51,7 +51,6 @@
   // R: OMR.recognize의 결과, model: SheetCut.read의 모델(가사를 읽은 뒤면 글자도 쓴다), Cut: SheetCut
   function build(R, model, Cut) {
     const SP = model.SP, [beats, unit] = R.meter, L = beats * 4 / unit;
-    if (!R.parts[0].bars.some(b => b.timeSig)) for (const b of R.parts[0].bars) b.L = L;
     const systems = model.systems, kalt = keyAlter(R.fifths);
     const sysOf = y => { let best = 0, d = Infinity; systems.forEach((s, i) => { const v = Math.abs(y - (s.top + s.bottom) / 2); if (v < d) { d = v; best = i; } }); return best; };
     const part = R.parts[0];
@@ -71,7 +70,7 @@
         return { id: (bi + 1) + ':' + i, rest: !!e.rest, heads, d: e.d, d0: e.d, base: null, dots: 0, tie: !!e.tie, tie0: !!e.tie, del: del0, del0, tiedIn: !!raw.tiedIn, x: raw.x != null ? raw.x : 0, lyr: [], beam: null };
       });
       // 곡 중간에 박자가 바뀐 마디(timeSig)부터는 그 박자로 센다(L: 한 마디의 박 수)
-      const bL = bar.L || L, meter = Number.isInteger(bL) && unit !== 8 ? [bL, 4] : [Math.round(bL * 2), 8];
+      const bL = bar.L || L, meter = Math.abs(bL - L) < EPS ? R.meter : Number.isInteger(bL) && unit !== 8 ? [bL, 4] : [Math.round(bL * 2), 8];
       const b = { n: bi + 1, all: ev, ev, parts: [], sum: bar.sum, L: bL, meter, timeSig: !!bar.timeSig, repStart: !!bar.repStart, repEnd: !!bar.repEnd, final: !!bar.final, ending: bar.ending || 0, off: 0, ok: true, x0: bar._at.x0, x1: bar._at.x1, top: bar._at.top, bottom: bar._at.bottom };
       lines[sysOf((bar._at.top + bar._at.bottom) / 2)].bars.push(b);
       all.push(b);
