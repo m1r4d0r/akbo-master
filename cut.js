@@ -813,6 +813,8 @@
       const L = slots[c - 1], R = slots[c], l = chOf(L), r = chOf(R), p = c > 1 && slots[c - 2].k === L.k ? chOf(slots[c - 2]) : '';
       if (r === '것' || (/^[때수]$/.test(r) && coda(l) && (l.charCodeAt(0) - 0xac00) % 28 === 8)) return true;
       // 줄기 하·시·되·십 뒤는 늘 어미다(정죄하 | 지, 하시 | 네, 되 | 시며, 왕이십 | 니다). 높임 신은 앞 줄기에 붙는다(되 | 신, 오 | 신)
+      // 어미 ~소서는 앞 줄기에 붙는다(이루 | 소서, 받으 | 소서)
+      if (r === '소' && c + 1 < N && chOf(slots[c + 1]) === '서') return true;
       if (/^[하시되십]$/.test(l) || (r === '신' && /^[되하오주가보우이]$/.test(l))) return true;
       return /^[한운든]$/.test(l) || (l === '신' && !/^[당자]$/.test(p)) || (l === '는' && /^[타르하시있없되추]$/.test(p));
     };
@@ -1865,19 +1867,41 @@
     }
     // 장은 장당 줄 수마다 바꾼다(빈 줄)
     const perSlide = Math.max(1, opt.lines || 2);
+    // 장 나누기: 장마다 장당 줄 수까지 담되, 장은 되도록 구절이 새로 시작하는 줄(단이 바뀌며 노래가 쉬는 곳, 반드시 나누는 자리)에서 바꾼다.
+    // 그런 자리가 아닌 데서 바꾸는 값 1.5, 줄이 덜 찬 장은 모자란 줄마다 0.5. 악보에서 앞으로 되돌아가는 자리(뒤로 보낸 2절)에서는 늘 바꾼다
+    const pages = () => {
+      const ls = [];
+      for (let c = 0; c < N; c++) if (!c || start[c]) ls.push(c);
+      const m = ls.length, back = ls.map((c, j) => j > 0 && sx.list[slots[c].k].bars[0] < sx.list[slots[c - 1].k].bars[0]);
+      // 앞 줄이 이어지는 말(~와 ~과 ~고 ~며 ~서 ~면 ~니, 조사 의·를·을·에·께·도·로)로 끝나면 단이 바뀌어도 말은 이어진다(존귀와 위엄과 / 능력과 아름다움)
+      const tail = c => { const t = slots[c - 1]; return [...(t.blob.text || '')][t.q] || ''; };
+      const strong = ls.map((c, j) => j === 0 || (!!hard[c] && !/^[와과고며서면니의를을에께도로]$/.test(tail(c))));
+      const g = new Float64Array(m + 1).fill(Infinity), from = new Int32Array(m + 1);
+      g[0] = 0;
+      for (let j = 1; j <= m; j++) for (let n = 1; n <= perSlide && n <= j; n++) {
+        const i = j - n;
+        let ok = true;
+        for (let q = i + 1; q < j && ok; q++) ok = !back[q];
+        if (!ok) continue;
+        // 구절 중간에서 시작한 장에 새 구절(단)이 섞이면(부르는노래 / 예수만물의주) 1.5를 더 친다
+        const head = strong[i];
+        let mix = false;
+        for (let q = i + 1; q < j && !head && !mix; q++) mix = strong[q];
+        const v = g[i] + (head ? 0 : 1.5) + (mix ? 1.5 : 0) + 0.5 * (perSlide - n);
+        if (v < g[j]) { g[j] = v; from[j] = i; }
+      }
+      const out = new Set();
+      for (let j = m; j > 0; j = from[j]) if (from[j] > 0) out.add(ls[from[j]]);
+      return out;
+    };
     const write = () => {
-      let out = '', inPage = 1;
+      let out = '';
+      const page = pages();
       slots.forEach((t, c) => {
         // 한글이 글자 수대로 읽힌 덩이는 자리마다 한 자씩, 그 밖의 덩이(로마자 낱말 등)는 첫 자리에 통째로 적는다
         const g = [...(t.blob.text || '')], whole = g.length && !(g.length === t.n && g.every(ch => isWide(ch) || ch === '\u25a1'));
         const ch = whole ? (t.q ? '' : (c && !start[c] ? ' ' : '') + g.join('')) : g[t.q] || '\u25a1';
-        if (c && start[c]) {
-          // 장은 줄 수가 차면 바꾸고, 악보에서 앞으로 되돌아가는 자리(뒤로 보낸 2절이 시작하는 곳)에서도 바꾼다
-          const L = slots[c - 1], back = sx.list[t.k].bars[0] < sx.list[L.k].bars[0];
-          const page = inPage >= perSlide || back;
-          out += page ? '\n\n' : '\n';
-          inPage = page ? 1 : inPage + 1;
-        }
+        if (c && start[c]) out += page.has(c) ? '\n\n' : '\n';
         out += ch;
       });
       return out;
@@ -1915,6 +1939,9 @@
     // 실제로 그려 보니 넘친 줄(과 그 줄을 품는 줄)은 들어가지 않는 것으로 친다
     const tooWide = [];
     const fits = (p, q) => sum[q] - sum[p] + preW <= room && !tooWide.some(r => p <= r[0] && q >= r[1]);
+    // 낱말 가운데를 끊는 것보다는 조금(WIDE배까지) 넘치는 줄을 두고 그 장만 줄여 그리는 편이 낫다(예수만물의주 — 단 끝의 긴 음·이음줄이 자리를 차지하는 작은 악보)
+    const WIDE = 1.4, squeeze = (p, q) => (sum[q] - sum[p] + preW) / room - 1;
+    const loose = (p, q) => squeeze(p, q) <= WIDE - 1 && !tooWide.some(r => p <= r[0] && q >= r[1]);
     const est = (p, q) => 1.2 * (edge[q] - edge[p]) + preW;
     const layout = () => {
     start.set(hard.subarray(0, N));
@@ -1926,12 +1953,13 @@
       f[0] = 0;
       for (let c = a + 1; c <= b; c++) for (let q = a; q < c; q++) {
         const w = est(q, c);
-        if (!fits(q, c) && c - q > 1) continue;
+        const inRoom = fits(q, c);
+        if (!inRoom && !loose(q, c) && c - q > 1) continue;
         // 원본에서 긴 줄(줄여 붙여야 드는 줄)은 낱말 가운데를 끊는 것보다 나을 때만 쓴다
         const slack = Math.max(0, 1 - w / room), over = Math.max(0, w / room - 1);
         // 한두 글자만 남는 줄은 거의 언제나 구절이 잘못 나뉜 것이다. 세 글자 줄(되시며, 경배해)도 긴 음 뒤라도 앞뒤 줄에 붙인다
         // 노래가 쉬어 가는 자리(값 0)와 마디 끝의 긴 음 뒤(0.2 이하)는 줄이 짧아지더라도 끊는 편이 낫다
-        const v = f[q - a] + (q > a ? 3 * pen[q] - (pen[q] <= 0.2 ? 1 : 0) : 0) + 1.5 * Math.max(0, slack - 0.25) ** 2 + (over > 0 && c - q > 1 ? 1.2 + 3 * over : 0) + (b - a > 3 && c - q <= 3 ? (c - q === 1 ? 3.5 : c - q === 2 ? 3 : 2.5) : 0);
+        const v = f[q - a] + (q > a ? 3 * pen[q] - (pen[q] <= 0.2 ? 1 : 0) : 0) + 1.5 * Math.max(0, slack - 0.25) ** 2 + (c - q <= 1 ? 0 : !inRoom ? 3.5 + 8 * squeeze(q, c) : over > 0 ? 1.2 + 3 * over : 0) + (b - a > 3 && c - q <= 3 ? (c - q === 1 ? 3.5 : c - q === 2 ? 3 : 2.5) : 0);
         if (v < f[c - a]) { f[c - a] = v; from[c - a] = q; }
       }
       for (let c = b; c > a; c = from[c - a]) if (from[c - a] > a) start[from[c - a]] = 1;
@@ -1958,18 +1986,24 @@
     for (let round = 0; round < 6; round++) {
       const pl = plan(model, Object.assign({}, opt, { text }));
       if (!pl.fit) break;
-      const wide = pl.lines.filter(ln => ln.typed >= 0 && ln.width * pl.scaleH / roomW > 1).map(ln => pl.fit.rows[ln.typed]).filter(r => r && r.to - r.from >= 2);
+      // 일부러 넘치게 둔 줄(어림으로도 안 드는 줄)은 WIDE배를 넘을 때만 뺀다
+      const limit = ln => { const r = pl.fit.rows[ln.typed]; return r && !fits(r.from, r.to) ? WIDE : 1; };
+      const wide = pl.lines.filter(ln => ln.typed >= 0 && ln.width * pl.scaleH / roomW > limit(ln)).map(ln => pl.fit.rows[ln.typed]).filter(r => r && r.to - r.from >= 2);
       if (!wide.length) break;
       for (const r of wide) tooWide.push([r.from, r.to]);
       layout(); text = write();
     }
     // 살펴보기(slides.html?debug): 글자 자리마다 끊는 값과 고른 줄 끝
-    if (opt.trace) Object.assign(opt.trace, { fits, est, room, tooWide: tooWide.map(r => r.slice()), hard: [...hard], list: sx.list.map((u, k) => ({ k, sys: u.sys, bars: u.bars.join(','), n: u.n, verse: u.verse, link: sx.link[k] })), slots: slots.map((t, c) => ({ c, k: t.k, sys: t.sys, x: Math.round(t.x), ch: [...(t.blob.text || '')][t.q] || '', pen: +pen[c].toFixed(2), start: start[c], hard: hard[c] })) });
+    if (opt.trace) Object.assign(opt.trace, { fits, est, room, preW, glyph, sum: [...sum], tooWide: tooWide.map(r => r.slice()), hard: [...hard], list: sx.list.map((u, k) => ({ k, sys: u.sys, bars: u.bars.join(','), n: u.n, verse: u.verse, link: sx.link[k] })), slots: slots.map((t, c) => ({ c, k: t.k, sys: t.sys, x: Math.round(t.x), ch: [...(t.blob.text || '')][t.q] || '', pen: +pen[c].toFixed(2), start: start[c], hard: hard[c] })) });
     for (let round = 0; round < 16; round++) {
       const pl = plan(model, Object.assign({}, opt, { text }));
       if (!pl.fit) break;
       let worst = -1, over = 1.0;
-      for (const ln of pl.lines) { const v = ln.width * pl.scaleH / roomW; if (ln.typed >= 0 && v > over) { over = v; worst = ln.typed; } }
+      for (const ln of pl.lines) {
+        if (ln.typed < 0) continue;
+        const r = pl.fit.rows[ln.typed], v = ln.width * pl.scaleH / roomW / (r && !fits(r.from, r.to) ? WIDE : 1);
+        if (v > over) { over = v; worst = ln.typed; }
+      }
       const r = worst >= 0 ? pl.fit.rows[worst] : null;
       if (!r || r.to - r.from < 2) break;
       let best = -1, cost = Infinity;
