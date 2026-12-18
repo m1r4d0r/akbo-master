@@ -770,9 +770,9 @@
     };
     // 글자로 본 끊는 자리: 앞 글자가 말을 맺거나 잇는 어미이고 다음 글자가 조사가 아니면 낱말이 끝난 자리다
     const chOf = t => [...(t.blob.text || '')][t.q] || '';
-    // 조사로 보이는 글자: 는·를·을·께·의·에는 늘, 이·은은 받침 있는 글자 뒤에서
+    // 앞말에 붙는 글자: 조사 는·를·을·께·의·에는 늘, 이·은은 받침 있는 글자 뒤에서, 어미 서·요는 아·어·여·해 뒤에서(~아서, ~해요)
     const coda = ch => { const u = ch.charCodeAt(0) - 0xac00; return u >= 0 && u < 11172 && u % 28 > 0; };
-    const particle = (L, R) => { const r = chOf(R); return /^[는를을께의에]$/.test(r) || (/^[이은]$/.test(r) && coda(chOf(L))); };
+    const particle = (L, R) => { const r = chOf(R), l = chOf(L); return /^[는를을께의에]$/.test(r) || (/^[이은]$/.test(r) && coda(l)) || (/^[서요]$/.test(r) && /^[아어여해와워]$/.test(l)); };
     const wordEnd = (L, R) => /[면고며서니죠네요]/.test(chOf(L)) && !particle(L, R);
     // 구절 사이로 볼 만큼 넓은 틈: 그 줄의 보통 틈의 세 배는 되어야 한다
     const far = row => Math.max(2.6 * SP, 3 * row.gap);
@@ -834,12 +834,16 @@
       const next = rest ? 0 : longHold(s, R.x, c + 1 < N && slots[c + 1].k === R.k ? slots[c + 1].x : Infinity);
       // 긴 음 뒤에 같은 마디에서 2박 넘게 더 부르면 마디 가운데의 긴 음이다(성령의 불— 타는 교회): 구절 끝은 보통 마디 끝이나 못갖춘 음 앞이다
       const tail = barTail(s, t, R.x);
-      if (rest || (sung >= 2 && next < 1.5 && tail < 2)) pen[c] = 0;
-      else if (sung >= 1.5 && next < 1.5) pen[c] = tail < 2 ? 0.15 : 0.4;
+      // 조사·붙는 어미로 줄을 시작하지 않는다(앞 음이 길어도). 쉼표가 있으면 예외
+      if (rest) pen[c] = 0;
       else if (particle(L, R)) pen[c] = Math.max(pen[c], 1.2);
+      else if (sung >= 2 && next < 1.5 && tail < 2) pen[c] = 0;
+      else if (sung >= 1.5 && next < 1.5) pen[c] = tail < 2 ? 0.15 : 0.4;
       else if (sung >= 1.5) pen[c] = Math.max(pen[c], 0.8);
       else if (sung >= 1) pen[c] = Math.min(Math.max(pen[c], 0.4), 0.5);
       else if (sung > 0) pen[c] = Math.max(pen[c], sung >= 0.75 ? 0.6 : 0.8, held ? 0.9 : 0);
+      // 이음 어미 뒤(다하여서 | 주 이름)는 조금 더 끊기 좋은 자리다
+      if (wordEnd(L, R) && pen[c] > 0.2) pen[c] = Math.max(0.2, pen[c] - 0.3);
     }
     return { slots, range, pen };
   }
