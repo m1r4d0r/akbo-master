@@ -776,6 +776,12 @@
     const wordEnd = (L, R) => /[면고며서니죠네요]/.test(chOf(L)) && !particle(L, R);
     // 구절 사이로 볼 만큼 넓은 틈: 그 줄의 보통 틈의 세 배는 되어야 한다
     const far = row => Math.max(2.6 * SP, 3 * row.gap);
+    // 단 s에서 가로 x의 음부터 그 마디 끝까지 부르는 길이(박)
+    const barTail = (s, t, x) => {
+      const bi = t.bars.find(i => bars[i].x0 <= x && bars[i].x1 >= x);
+      if (bi == null) return 0;
+      return (s.time || []).filter(q => q.x >= x - 0.6 * SP && q.x < bars[bi].x1).reduce((a, q) => a + q.d, 0);
+    };
     for (let c = 1; c < N; c++) {
       const L = slots[c - 1], R = slots[c];
       if (L.k !== R.k) {
@@ -826,7 +832,10 @@
       // 붙임표로 늘였어도 1박 넘게 부른 음 뒤는 쉬어 갈 수 있다(위에— 주님의).
       // 긴 음 다음 글자도 길게 부르면(영— 광—) 구절은 그 다음 글자까지다: 두 긴 음 사이보다 뒤 긴 음 다음이 낫다
       const next = rest ? 0 : longHold(s, R.x, c + 1 < N && slots[c + 1].k === R.k ? slots[c + 1].x : Infinity);
-      if (rest || (sung >= 1.5 && next < 1.5)) pen[c] = 0;
+      // 긴 음 뒤에 같은 마디에서 2박 넘게 더 부르면 마디 가운데의 긴 음이다(성령의 불— 타는 교회): 구절 끝은 보통 마디 끝이나 못갖춘 음 앞이다
+      const tail = barTail(s, t, R.x);
+      if (rest || (sung >= 2 && next < 1.5 && tail < 2)) pen[c] = 0;
+      else if (sung >= 1.5 && next < 1.5) pen[c] = tail < 2 ? 0.15 : 0.4;
       else if (particle(L, R)) pen[c] = Math.max(pen[c], 1.2);
       else if (sung >= 1.5) pen[c] = Math.max(pen[c], 0.8);
       else if (sung >= 1) pen[c] = Math.min(Math.max(pen[c], 0.4), 0.5);
@@ -1869,7 +1878,7 @@
         const slack = Math.max(0, 1 - w / room), over = Math.max(0, w / room - 1);
         // 한두 글자만 남는 줄은 거의 언제나 구절이 잘못 나뉜 것이다
         // 노래가 쉬어 가는 자리(값 0)는 줄이 짧아지더라도 끊는 편이 낫다
-        const v = f[q - a] + (q > a ? 3 * pen[q] - (pen[q] === 0 ? 0.5 : 0) : 0) + 1.5 * slack * slack + (over > 0 && c - q > 1 ? 1.5 + 3 * over : 0) + (b - a > 2 && c - q <= 2 ? 3 - (c - q) : 0);
+        const v = f[q - a] + (q > a ? 3 * pen[q] - (pen[q] === 0 ? 1 : 0) : 0) + 1.5 * slack * slack + (over > 0 && c - q > 1 ? 1.5 + 3 * over : 0) + (b - a > 2 && c - q <= 2 ? (c - q === 1 ? 3 : 2) : 0);
         if (v < f[c - a]) { f[c - a] = v; from[c - a] = q; }
       }
       for (let c = b; c > a; c = from[c - a]) if (from[c - a] > a) start[from[c - a]] = 1;
