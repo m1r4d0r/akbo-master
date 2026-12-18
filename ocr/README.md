@@ -28,8 +28,17 @@
 | `waifu2x_cunet_art_noise1_scale2x.onnx` | [nagadomi/nunif](https://github.com/nagadomi/nunif)의 waifu2x ONNX 모델 20250502판 `cunet/art/noise1_scale2x.onnx`(Hugging Face [deepghs/waifu2x_onnx](https://huggingface.co/deepghs/waifu2x_onnx)에서 받음, 5.2MB, sha256 `8676098939edfb0f…`) | MIT |
 
 - 입력은 [1, 3, 높이, 너비] RGB 0~1, 출력은 2배에서 둘레 36화소씩을 뺀 크기입니다(입력 둘레 18화소를 먹습니다). `upscale.js`가 그림을 큰 조각(640)으로 고르게 나눠 둘레를 붙여 돌립니다. 모델 안에 조각 전체의 평균을 보는 층이 있어 조각을 작게 나누면 결과가 달라집니다.
+- 실행기는 둘입니다. 브라우저가 그래픽 카드(WebGPU)를 내주면 아래 onnxruntime-web으로 GPU에서 돌리고, 아니면(가속이 꺼졌거나 지원하지 않는 브라우저, 장치를 만들지 못한 때) 위의 RTen으로 CPU에서 돌립니다. 이 PC의 Edge(NVIDIA)에서 600×600 조각이 GPU 0.2초, CPU 14초였습니다. RTen의 npm 빌드에는 WebGPU가 들어 있지 않습니다(`initWebGpu`가 false)
 - 받은 파일은 Cache Storage(`upscale.js`의 `CACHE` 이름)에 둡니다.
 - 같은 판의 Swin-UNet 4배 모델(19MB)도 견줘 봤으나 이 작은 CUNet 2배가 음표·가사 인식 모두 나았습니다.
+
+### onnxruntime-web (그래픽 가속)
+
+| 파일 | 출처 | 라이선스 |
+|---|---|---|
+| `ort/ort.webgpu.min.mjs` `ort/ort-wasm-simd-threaded.asyncify.mjs` `ort/ort-wasm-simd-threaded.asyncify.wasm`(29MB) | npm `onnxruntime-web` 1.31.1의 `dist/` | MIT(Microsoft) |
+
+- WebGPU를 쓸 수 있을 때만, 작은 악보를 처음 키울 때 한 번 받습니다. 스레드는 하나만 씁니다(여러 스레드는 GitHub Pages에서 줄 수 없는 cross-origin isolation이 있어야 합니다)
 
 ## Tesseract.js
 

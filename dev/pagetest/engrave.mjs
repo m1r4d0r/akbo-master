@@ -8,7 +8,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 const [img, dir = '.'] = process.argv.slice(2);
 const site = await serve();
-const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : process.env.CH ? { channel: process.env.CH } : {});
 const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 const errs = [];
 page.on('pageerror', e => errs.push(e.message));

@@ -47,9 +47,10 @@
     if (R.error) { say(R.error); return; }
     // 오선 간격이 좁은 작은 그림은 음표 머리·오선·빔이 번져 있으므로 선화용 모델로 2배 키워 다시 읽는다.
     // 키운 그림에서 오선을 덜 찾으면 원본을 쓴다. 조표는 키운 그림에서 못 읽으면 원본에서 읽은 것을 쓴다
-    if (R._A.P.sp0 < SR_BELOW && img.width * img.height <= SR_MAX) {
+    const gpu = R._A.P.sp0 < SR_BELOW ? await gpuReady() : null;
+    if (R._A.P.sp0 < SR_BELOW && img.width * img.height <= (gpu ? SR_MAX_GPU : SR_MAX)) {
       const secs = Math.max(5, Math.round(img.width * img.height / 20000));
-      say(`작은 악보라 또렷하게 키워서 읽습니다. ${secs}초쯤 걸립니다.`);
+      say(gpu ? `작은 악보라 또렷하게 키워서 읽습니다(그래픽 가속${gpu === 'fresh' ? ', 처음 한 번 엔진 29MB를 받습니다' : ''}).` : `작은 악보라 또렷하게 키워서 읽습니다. ${secs}초쯤 걸립니다.`);
       // 키우는 동안 가사 글자 인식 모델을 미리 띄워 둔다
       if (self.SheetLyrics && SheetLyrics.warm) SheetLyrics.warm();
       const big = await sharpen(img, (i, n) => say(`작은 악보라 또렷하게 키워서 읽습니다. ${i}/${n}`));
@@ -73,7 +74,16 @@
     readLyrics(model);
   }
   // 작은 악보 키우기(upscale.js, waifu2x CUNet 2배): 웹 워커에서 돌린다. 모델이 없거나(아티팩트 판) 워커를 띄울 수 없으면 null
-  const SR_BELOW = 8, SR_MAX = 1200000;
+  // 키울 그림의 크기 상한: CPU로는 120만 화소(1분쯤), 그래픽 가속으로는 600만 화소
+  const SR_BELOW = 8, SR_MAX = 1200000, SR_MAX_GPU = 6000000;
+  // 그래픽 가속(WebGPU)을 쓸 수 있는지: 'cached'(엔진을 받아 둠) | 'fresh'(처음 받음) | null(못 씀)
+  async function gpuReady() {
+    try {
+      if (!navigator.gpu || !(await navigator.gpu.requestAdapter())) return null;
+      const box = await caches.open('akbo-sr-waifu2x-cunet-1');
+      return (await box.match(new URL('ort/ort-wasm-simd-threaded.asyncify.wasm', SR_BASE).href)) ? 'cached' : 'fresh';
+    } catch (e) { return navigator.gpu ? 'fresh' : null; }
+  }
   const SR_SRC = new URL('upscale.js', location.href).href, SR_BASE = new URL('ocr/', location.href).href;
   function sharpen(img, onProgress) {
     return new Promise(done => {
