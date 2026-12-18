@@ -64,6 +64,16 @@ console.log('초기화', resetOn && !(await page.isEnabled('#engReset')) && (awa
 const before = await page.getAttribute('.m-nt.on', 'data-id');
 await page.keyboard.press('ArrowRight'); await page.waitForTimeout(200);
 console.log('→ 키', (await page.getAttribute('.m-nt.on', 'data-id')) !== before ? '통과' : '실패');
+// 다시 그린 장의 음을 누르면 그 음이 골라지고 장 위에 고리가 생긴다
+{
+  // 고른 점의 장 위 고리 자리를 누른다
+  const ring = await page.locator('#out .e-sel').first().boundingBox();
+  await page.keyboard.press('ArrowRight'); await page.waitForTimeout(300);
+  const before2 = await page.getAttribute('.m-nt.on', 'data-id');
+  await page.mouse.click(ring.x + ring.width / 2, ring.y + ring.height / 2); await page.waitForTimeout(400);
+  const after2 = await page.getAttribute('.m-nt.on', 'data-id');
+  console.log('장 위 음 누르기', ring && after2 && after2 !== before2 && (await page.locator('#out .e-sel').count()) > 0 ? '통과' : '실패', before2, '→', after2);
+}
 await page.keyboard.press('Escape'); await page.waitForTimeout(200);
 console.log('Esc', !(await page.locator('#lens').isVisible()) ? '통과' : '실패');
 await page.click('#tgEngrave'); await page.waitForTimeout(1200);

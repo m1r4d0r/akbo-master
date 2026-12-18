@@ -334,6 +334,7 @@
       box.append(el);
     }
     showLens();
+    markSlides();
   }
   // 고른 음 둘레를 키운 창: 원본 그림과 겹친 점, 음 이름과 길이, 고치는 단추
   function showLens() {
@@ -341,10 +342,10 @@
     if (!q) { lens.hidden = true; return; }
     lens.hidden = false;
     const { W, H, g0 } = st.model, sp = q.sp, stage = $('stage');
-    const x0 = Math.max(0, Math.round(q.x - 8 * sp)), x1 = Math.min(W - 1, Math.round(q.x + 8 * sp));
+    const x0 = Math.max(0, Math.round(q.x - 7 * sp)), x1 = Math.min(W - 1, Math.round(q.x + 7 * sp));
     const y0 = Math.max(0, Math.round(q.top - 4.5 * sp)), y1 = Math.min(H - 1, Math.round(q.top + 8.5 * sp));
     const w = x1 - x0 + 1, h = y1 - y0 + 1;
-    const cssW = Math.min(360, stage.clientWidth - 8), k = cssW / w, cssH = Math.round(h * k), dpr = window.devicePixelRatio || 1;
+    const cssW = Math.min(320, stage.clientWidth - 8), k = cssW / w, cssH = Math.round(h * k), dpr = window.devicePixelRatio || 1;
     const cv = lens.querySelector('canvas');
     cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr); cv.style.width = cssW + 'px'; cv.style.height = cssH + 'px';
     const src = new ImageData(w, h);
@@ -379,12 +380,44 @@
     lens.style.left = left + 'px';
     lens.style.top = (below + lens.offsetHeight <= stage.clientHeight || above < 0 ? below : above) + 'px';
   }
-  function choose(id) {
+  // 읽는 차례로 앞뒤 음을 고른다
+  function step(q, d) {
+    const all = heads(), i = all.findIndex(p => p.id === q.id), j = Math.max(0, Math.min(all.length - 1, i + d));
+    choose(all[j].id, true);
+  }
+  function choose(id, follow) {
     st.nsel = id;
     for (const o of $('notes').children) o.classList.toggle('on', o.dataset.id === id);
     showLens();
+    markSlides();
     tone(headOf(id));
+    // 장에서 고른 음이면 원본 칸을 그 음이 보이게 옮긴다
+    if (follow) { const el = $('notes').querySelector(`[data-id="${id}"]`); if (el) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' }); }
   }
+  // 다시 그린 장 위에 고른 음의 고리를 둔다
+  function markSlides() {
+    for (const el of document.querySelectorAll('#out .e-sel')) el.remove();
+    if (!st.engrave || !st.plan || !st.plan.engraved || !st.nsel) return;
+    st.list.forEach(p => {
+      const q = SheetEngrave.spots(st.score, st.plan, p).find(z => z.id === st.nsel);
+      if (!q) return;
+      const el = document.createElement('i');
+      el.className = 'e-sel';
+      el.style.cssText = `left:${100 * q.x / OUT_W}%;top:${100 * q.y / OUT_H}%;width:${100 * 2.2 * q.sp / OUT_W}%;height:${100 * 1.7 * q.sp / OUT_H}%`;
+      $('out').children[p].firstChild.append(el);
+    });
+  }
+  // 다시 그린 장의 음을 누르면 그 음을 고른다
+  $('out').addEventListener('click', e => {
+    if (!st.engrave || !st.plan || !st.plan.engraved || e.target.closest('button')) return;
+    const pic = e.target.closest('.pic');
+    if (!pic) return;
+    const p = [...$('out').children].indexOf(pic.parentNode), r = pic.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width * OUT_W, y = (e.clientY - r.top) / r.height * OUT_H;
+    let best = null, bd = Infinity;
+    for (const q of SheetEngrave.spots(st.score, st.plan, p)) { const d = Math.hypot((q.x - x) / q.sp, (q.y - y) / q.sp); if (d < bd) { bd = d; best = q; } }
+    if (best && bd <= 2) choose(best.id, true);
+  });
   // 점 끌기: 원본 위 점이나 창 안의 고른 음을 위아래로 끌면 반 칸마다 한 음씩
   let nd = null;
   function grab(e, q, el, unit) {
@@ -436,6 +469,7 @@
     else if (op === 'sharp') ops.acc(q, 1);
     else if (op === 'flat') ops.acc(q, -1);
     else if (op === 'close') { st.nsel = null; paintNotes(); }
+    else if (op === 'prev' || op === 'next') step(q, op === 'next' ? 1 : -1);
     else if (ops[op]) ops[op](q);
   });
   $('engReset').onclick = resetEdits;
@@ -448,8 +482,7 @@
     if (e.code === 'ArrowUp' || e.code === 'ArrowDown') { e.preventDefault(); (e.shiftKey ? ops.acc : ops.pitch)(q, e.code === 'ArrowUp' ? 1 : -1); }
     else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
       e.preventDefault();
-      const all = heads(), i = all.findIndex(p => p.id === q.id), j = Math.max(0, Math.min(all.length - 1, i + (e.code === 'ArrowRight' ? 1 : -1)));
-      choose(all[j].id);
+      step(q, e.code === 'ArrowRight' ? 1 : -1);
     }
     else if (DUR_KEY[e.code] && !e.shiftKey) ops.dur(q, DUR_KEY[e.code]);
     else if (e.code === 'Period' || e.code === 'NumpadDecimal') ops.dot(q);
@@ -533,7 +566,7 @@
       // 박자가 맞는 마디가 70%가 안 되면 음표를 제대로 읽지 못한 악보다
       if (!total || (total - bad.length) / total < 0.7) { say(`음표를 제대로 읽지 못한 악보입니다(마디 ${total}개 가운데 ${total - bad.length}개만 박자가 맞습니다). '다시 그리기'를 끄고 원본을 잘라 쓰세요.`); return; }
       const lost = st.plan.script ? st.plan.script.filter(r => !r.ok).map(r => r.row + 1) : [];
-      say(`음표로 다시 그렸습니다(시험). 마디 ${total}개 가운데 ${total - bad.length}개가 박자에 맞습니다.` + (bad.length ? ` 붉은 칸의 마디(${bad.join('·')})는 잘못 읽었을 수 있습니다.` : '') + (st.plan.script ? ' 가사는 가사 칸의 대본대로입니다.' : ' 가사는 악보에서 읽은 글자입니다.') + ' 원본의 점이 읽은 음입니다. 머리와 어긋난 점은 위아래로 끌거나 ↑↓ 키로 고칩니다.' + (lost.length ? ` 가사 ${lost.join('·')}번째 줄은 악보에서 찾지 못했습니다.` : ''));
+      say(`음표로 다시 그렸습니다(시험). 마디 ${total}개 중 ${total - bad.length}개 박자 맞음.` + (bad.length ? ` 붉은 칸(${bad.join('·')}) 마디를 살펴보세요.` : '') + ' 원본의 점이나 장의 음을 누르면 고칠 수 있습니다.' + (lost.length ? ` 가사 ${lost.join('·')}번째 줄은 악보에서 찾지 못했습니다.` : ''));
       return;
     }
     const sc = st.plan.script;
@@ -611,6 +644,7 @@
       up.disabled = p === 0; down.disabled = p === n - 1;
       grips(p);
     });
+    markSlides();
     st.done = new Array(n).fill(false);
     $('count').textContent = n ? `${n}장` : '';
     $('save').disabled = $('savePng').disabled = !n;

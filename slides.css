@@ -198,10 +198,13 @@
 .lens { position: absolute; z-index: 5; width: max-content; max-width: calc(100% - 8px); padding: 8px; border-radius: 10px; background: var(--surface, #fff); box-shadow: 0 6px 24px rgb(0 0 0 / .22), 0 0 0 1px var(--line, #ddd); }
 .lens canvas { display: block; border-radius: 6px; cursor: ns-resize; touch-action: none; }
 .lens-info { margin: 6px 2px 4px; font-size: 13px; font-weight: 600; }
-.lens-tools { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; max-width: 360px; }
+.lens-tools { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; max-width: 320px; }
 .lens-tools button { min-width: 30px; height: 28px; padding: 0 7px; border-radius: 6px; font-size: 13px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
 .lens-tools button:hover { background: var(--tint); }
 .lens-tools button:disabled { opacity: .45; cursor: default; }
 .lens-tools button[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: #fff; }
 .lens-tools .sep { width: 6px; }
-.lens-keys { margin: 6px 2px 0; font-size: 11px; color: var(--muted, #6b7280); max-width: 360px; }
+.lens-keys { margin: 6px 2px 0; font-size: 11px; color: var(--muted, #6b7280); max-width: 320px; }
+/* 다시 그린 장 위의 고른 음 */
+.slide .e-sel { position: absolute; transform: translate(-50%, -50%); border: 3px solid #1c7ed6; border-radius: 50%; box-shadow: 0 0 0 3px rgb(28 126 214 / .25); pointer-events: none; }
+.slide .bad { cursor: pointer; }
