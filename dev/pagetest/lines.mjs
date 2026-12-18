@@ -43,11 +43,19 @@ for (const img of files) {
   const page = await browser.newPage();
   await page.goto(site.url + 'slides.html');
   await page.setInputFiles('#pick', img);
-  await page.waitForFunction(() => document.getElementById('lyricIn').value.length > 0, null, { timeout: 150000 });
+  const name = img.split(/[\\/]/).pop();
+  // 가사를 못 찾은 악보는 초안이 비어 있다: 알림 글을 보이고 정답의 줄 끝은 모두 놓친 것으로 센다
+  const got = await page.waitForFunction(() => document.getElementById('lyricIn').value.length > 0 || /못|없/.test(document.getElementById('msg').textContent), null, { timeout: 150000 }).then(() => true, () => false);
   await page.waitForTimeout(300);
   const draft = (await page.inputValue('#lyricIn')).split('\n');
+  const msg = await page.textContent('#msg');
   await page.close();
-  const name = img.split(/[\\/]/).pop();
+  if (!got || !draft.join('').trim()) {
+    console.log('== ' + name + '\n  초안 없음: ' + (msg || '(알림 없음, 시간 초과)'));
+    const truthFile = img.replace(/\.png$/i, '.lines.txt');
+    if (fs.existsSync(truthFile)) totTruth += split(fs.readFileSync(truthFile, 'utf8').split(/\r?\n/)).ends.size;
+    continue;
+  }
   console.log('== ' + name + '\n' + draft.filter(l => l.trim()).join(' | '));
   const truthFile = img.replace(/\.png$/i, '.lines.txt');
   if (!fs.existsSync(truthFile)) continue;

@@ -383,7 +383,27 @@
   }
 
   // PaddleOCR → (파일이 없거나 실패하면) Tesseract → (둘 다 없으면) Claude
+  // 읽은 글 다듬기: 한글 노래에서 절 번호(1. 2.)는 가사가 아니고, 한글이 한 자도 없는 덩이(맨 밑의 저작권 글 따위)는 가사 줄로 잘못 잡힌 것이다.
+  // 그런 덩이는 blob.skip으로 표시해 가사 대본에 넣지 않는다
+  function tidy(model) {
+    const all = model.systems.flatMap(s => s.blobs.flat()).filter(b => !b.dash && b.text);
+    let han = 0, other = 0;
+    for (const b of all) for (const ch of b.text) { if (isHangul(ch)) han++; else if (/[0-9A-Za-z]/.test(ch)) other++; }
+    if (han < 2 * other || han < 10) return;
+    // 줄의 첫 덩이 앞에 붙은 숫자는 절 번호, 한글 사이에 낀 숫자는 잘못 읽은 글자(니→4 따위)라 모르는 글자(□)로 둔다
+    for (const s of model.systems) for (const row of s.blobs) row.filter(b => !b.dash && b.text).forEach((b, i) => {
+      if (i === 0 || /^\d{1,2}[.)]/.test(b.text)) b.text = b.text.replace(/^\d{1,2}[.)]?(?=[가-힣□])/, '');
+      if (/[가-힣]/.test(b.text)) b.text = b.text.replace(/\d/g, '□');
+      else if (i > 0 && /^\d$/.test(b.text)) b.text = '□';
+      if (!/[가-힣□]/.test(b.text)) b.skip = true;
+    });
+  }
   async function read(model, onProgress, opt) {
+    const n = await readAny(model, onProgress, opt);
+    tidy(model);
+    return n;
+  }
+  async function readAny(model, onProgress, opt) {
     const want = opt && opt.engine;
     if (want !== 'tesseract') {
       let eng = null;

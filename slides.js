@@ -44,24 +44,27 @@
     // 오선·마디줄 자리와 함께 붙임줄도 쓰므로 끝까지 읽는다
     let R;
     try { R = OMR.recognize(img); } catch (e) { say('악보를 읽다가 멈췄습니다.'); return; }
-    if (R.error) { say(R.error); return; }
     // 오선 간격이 좁은 작은 그림은 음표 머리·오선·빔이 번져 있으므로 선화용 모델로 2배 키워 다시 읽는다.
-    // 키운 그림에서 오선을 덜 찾으면 원본을 쓴다. 조표는 키운 그림에서 못 읽으면 원본에서 읽은 것을 쓴다
-    const gpu = R._A.P.sp0 < SR_BELOW ? await gpuReady() : null;
-    if (R._A.P.sp0 < SR_BELOW && img.width * img.height <= (gpu ? SR_MAX_GPU : SR_MAX)) {
+    // 키운 그림에서 오선을 덜 찾으면 원본을 쓴다. 조표는 키운 그림에서 못 읽으면 원본에서 읽은 것을 쓴다.
+    // 오선 간격이 4픽셀도 안 되어 오선을 아예 못 찾은 아주 작은 그림(손바닥만 한 캡처)은 키운 그림에서 찾고, 그래도 좁으면 한 번 더 키운다
+    const tiny = !!R.error && img.width * img.height <= SR_MAX / 4;
+    for (let round = 0; round < (tiny ? 2 : 1); round++) {
+      if (!R.error && R._A.P.sp0 >= SR_BELOW) break;
+      const gpu = await gpuReady();
+      if (img.width * img.height > (gpu ? SR_MAX_GPU : SR_MAX)) break;
       const secs = Math.max(5, Math.round(img.width * img.height / 20000));
       say(gpu ? `작은 악보라 또렷하게 키워서 읽습니다(그래픽 가속${gpu === 'fresh' ? ', 처음 한 번 엔진 29MB를 받습니다' : ''}).` : `작은 악보라 또렷하게 키워서 읽습니다. ${secs}초쯤 걸립니다.`);
       // 키우는 동안 가사 글자 인식 모델을 미리 띄워 둔다
       if (self.SheetLyrics && SheetLyrics.warm) SheetLyrics.warm();
       const big = await sharpen(img, (i, n) => say(`작은 악보라 또렷하게 키워서 읽습니다. ${i}/${n}`));
-      if (big) {
-        say('악보를 다시 읽는 중입니다.');
-        await new Promise(r => setTimeout(r, 30));
-        let R2 = null;
-        try { R2 = OMR.recognize(big, { keyHint: R.fifths }); } catch (e) { R2 = null; }
-        if (R2 && !R2.error && R2._A.per.length >= R._A.per.length) { R = R2; img = big; }
-      }
+      if (!big) break;
+      say('악보를 다시 읽는 중입니다.');
+      await new Promise(r => setTimeout(r, 30));
+      let R2 = null;
+      try { R2 = OMR.recognize(big, R.error ? {} : { keyHint: R.fifths }); } catch (e) { R2 = null; }
+      if (R2 && !R2.error && (R.error || R2._A.per.length >= R._A.per.length)) { R = R2; img = big; } else break;
     }
+    if (R.error) { say(R.error); return; }
     const model = SheetCut.read(R._A, OMR, R);
     if (!model.bars.length) { say('마디를 찾지 못했습니다.'); return; }
     // 다른 악보를 열면 앞 악보의 제목과 가사는 지운다. 악보를 열기 전에 가사 칸에 붙여 넣은 가사는 그대로 둔다(그 가사대로 장을 만든다)

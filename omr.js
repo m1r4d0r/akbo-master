@@ -1240,6 +1240,16 @@
     /* --- 기둥과 머리 잇기 --- */
     const SIDE_MIN = 0.3 * HP, SIDE_MAX = 0.92 * HP, END_TOL = 0.62 * HP;
     const stems = [];
+    // 오선 밑에서 시작하는 내린 기둥은 머리에 잉크로 이어져 있어야 한다: 오선 바로 밑의 낮은 음 머리와 그 아래 가사 글자의 세로획(나의 ㅏ, 시의 ㅣ)은 사이가 떠 있다
+    function joinsDown(v, hy) {
+      if (!v.st || v.y0 <= v.st.bottom + 0.25 * SP) return true;
+      for (let y = Math.round(hy + 0.3 * HP); y < v.y0; y++) {
+        let ink = false;
+        for (let x = Math.floor(v.xa) - 1; x <= Math.ceil(v.xb) + 1 && !ink; x++) ink = !!bin[y * W + x];
+        if (!ink) return false;
+      }
+      return true;
+    }
     function linkHeads(v, pool, minArea) {
       const cand = [];
       for (const b of pool) {
@@ -1250,8 +1260,9 @@
         cand.push({ b, dx });
       }
       const free = (b, dx) => { const o = dx > 0 ? b.ownerUp : b.ownerDn; return !o || o === v; };
+      const joins = b => joinsDown(v, b.y);
       const up = cand.filter(c => c.dx > 0 && Math.abs(c.b.y - v.y1) <= END_TOL && free(c.b, c.dx));
-      const down = cand.filter(c => c.dx < 0 && Math.abs(c.b.y - v.y0) <= END_TOL && free(c.b, c.dx));
+      const down = cand.filter(c => c.dx < 0 && Math.abs(c.b.y - v.y0) <= END_TOL && free(c.b, c.dx) && joins(c.b));
       let dir = 0;
       if (up.length && !down.length) dir = 1;
       else if (down.length && !up.length) dir = -1;
@@ -1420,7 +1431,7 @@
       if (hb && ht) pick = hb.n >= ht.n ? [1, hb] : [-1, ht];
       else if (hb) pick = [1, hb];
       else if (ht) pick = [-1, ht];
-      if (!pick) continue;
+      if (!pick || (pick[0] < 0 && !joinsDown(v, pick[1].y))) continue;
       v.isStem = true;
       stems.push({ v, st: v.st, dir: pick[0], heads: [{ x: pick[1].x, y: pick[1].y, band: pick[1] }], x: v.x });
     }
@@ -2247,6 +2258,8 @@
       for (const s of S.stems) {
         // 마디줄 건너편의 머리는 이 기둥의 것이 아니다(마디줄 바로 뒤의 붙임줄 끝 같은 고리가 앞 마디 음의 기둥에 붙는 일이 있다)
         const across = h => S.barlines.some(b => (b.x - s.v.x) * (b.x - h.x) < 0 && Math.abs(b.x - h.x) < 3 * SP);
+        // 덧줄 없는 머리뿐인 기둥은 가사 글자의 획이다: 가사 줄을 오리는 쪽(cut.js)에서도 음표로 치지 않게 표시해 둔다
+        if (!s.heads.some(hasLedger)) s.ghost = true;
         const heads = s.heads.filter(h => hasLedger(h) && !across(h)).map(h => ({ pos: h.pos, step: Math.round(h.pos) + off, x: h.x, y: h.y, filled: h.filled, fill: h.fill, acc: null }));
         if (!heads.length) continue;
         const filled = heads.filter(h => h.filled).length * 2 >= heads.length;
@@ -2254,6 +2267,7 @@
         events.push({ type: 'note', x, heads, dir: s.dir, filled, flags: s.flags, base: filled ? Math.pow(0.5, s.flags) : 2, dots: 0, stem: s });
       }
       // 같은 자리에 쌓인 온음표는 한 화음
+      for (const w of S.wholes) if (!hasLedger(w)) w.ghost = true;
       for (const w of S.wholes.filter(hasLedger).sort((a, b) => a.x - b.x)) {
         const head = { pos: w.pos, step: Math.round(w.pos) + off, x: w.x, y: w.y, filled: false, acc: null };
         const prev = events[events.length - 1];

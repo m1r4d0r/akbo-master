@@ -75,7 +75,8 @@
     // 떠 있는 덩어리가 호(붙임줄·이음줄)이거나 음표인지
     const isArc = c => { const w = c.x1 - c.x0 + 1; return w >= 1.3 * SP && c.area / w <= 0.4 * SP && c.y1 - c.y0 + 1 <= 1.6 * SP; };
     const isNote = (c, S) => {
-      const stems = S.stems || [], wholes = S.wholes || [];
+      // 덧줄 없이 오선 밖에 뜬 음표(엔진이 가사 글자의 동그라미·세로획을 음표로 본 것)는 빼고 본다
+      const stems = (S.stems || []).filter(m => !m.ghost), wholes = (S.wholes || []).filter(w => !w.ghost);
       return stems.some(m => m.v.x >= c.x0 - 2 && m.v.x <= c.x1 + 2 && m.v.y1 >= c.y0 && m.v.y0 <= c.y1)
         || stems.some(m => m.heads.some(hd => hd.x >= c.x0 - 2 && hd.x <= c.x1 + 2 && hd.y >= c.y0 - 2 && hd.y <= c.y1 + 2))
         || wholes.some(wn => wn.x >= c.x0 - 2 && wn.x <= c.x1 + 2 && wn.y >= c.y0 - 2 && wn.y <= c.y1 + 2);
@@ -214,6 +215,23 @@
         const r = rows[k];
         r[0] = Math.max(Math.min(r[0], c.y0), k ? rows[k - 1][1] + 1 : staffBottom + 1);
         r[1] = Math.min(Math.max(r[1], c.y1), k + 1 < rows.length ? rows[k + 1][0] - 1 : dnLimit);
+      }
+      // 붙임줄·이음줄이 글자 머리에 닿으면 그 글자가 오선에 이어진 덩어리에 묻혀 음표 쪽으로 지워진다(갈—때의 때).
+      // 가사 줄 높이에서 윗부분을 빼고 덩어리를 다시 나누어, 음표 쪽으로 친 잉크 가운데 글자만 한 덩어리를 되살린다(기둥처럼 가는 것, 음표에 걸린 것은 빼고)
+      for (const r of rows) {
+        const h = r[1] - r[0] + 1, ya = r[0] + Math.round(0.2 * h);
+        let marked = false;
+        for (let y = ya; y <= r[1] && !marked; y++) for (let x = x0; x <= x1; x++) if (note[y * W + x] && bin[y * W + x]) { marked = true; break; }
+        if (!marked) continue;
+        const sub = OMR.components(bin, W, H, x0, ya, x1, r[1]);
+        for (const c of sub.comps.slice(1)) {
+          if (c.h < 0.4 * h || c.w <= 0.3 * SP || c.w > 1.6 * rowGuess || isNote(c, S) || (next && isNote(c, next))) continue;
+          let hit = false;
+          for (let y = c.y0; y <= c.y1 && !hit; y++) for (let x = c.x0; x <= c.x1; x++) if (sub.lab[y * W + x] === c.id && note[y * W + x]) { hit = true; break; }
+          if (!hit) continue;
+          for (let y = c.y0; y <= c.y1; y++) for (let x = c.x0; x <= c.x1; x++) if (sub.lab[y * W + x] === c.id) note[y * W + x] = 0;
+          for (let y = r[0]; y < ya; y++) for (let x = c.x0; x <= c.x1; x++) note[y * W + x] = 0;
+        }
       }
       return { S, st, top, bottom, staffBottom, rows, xL: x0, xR: x1 };
     });
@@ -634,12 +652,14 @@
   //  link[k]: k번째 토막과 다음 토막이 악보에서 바로 이어지는지
   function stretchesOf(model, keep, breaks, split, repeats) {
     const { bars } = model, out = [], used = new Uint8Array(bars.length), last = bars.length - 1;
-    const pass = (from, to, id, verse) => {
+    const pass = (from, to, id, verse, back) => {
       const subs = runsOf(model, keep, breaks, split, from, to);
       for (const u of subs) {
         const v = !split ? -1 : u.n < 2 ? 0 : Math.min(u.n - 1, verse != null ? verse : used[u.bars[0]]);
         out.push({ sys: u.sys, bars: u.bars, x0: bars[u.bars[0]].x0, x1: bars[u.bars[u.bars.length - 1]].x1, verse: v, n: u.n, rep: id, lane: 0 });
       }
+      // 도돌이표로 되돌아가는 첫 토막: 앞 토막이 도돌이 끝 마디(back)에서 끝나면 노래는 그대로 이어진다(빛을 닮 | 아 갈 때)
+      if (back != null && subs.length && subs[0].bars.every((i, q) => q || keep.slice(from, i).every(on => !on))) out[out.length - subs.length].back = back;
       for (const u of subs) for (const i of u.bars) used[i]++;
     };
     const where = r => (r.at == null ? last : Math.max(0, Math.min(last, r.at)));
@@ -648,7 +668,7 @@
     for (const r of order) {
       const at = where(r), a = Math.max(0, Math.min(r.from, r.to)), b = Math.min(last, Math.max(r.from, r.to));
       if (at >= pos) { pass(pos, at, 0, 0); pos = at + 1; }
-      if (a <= b) pass(a, b, r.id, r.verse);
+      if (a <= b) pass(a, b, r.id, r.verse, r.at != null && at < last ? at : null);
     }
     if (pos <= last) pass(pos, last, 0, 0);
     // 다시 넣은 토막의 칸: 같은 단에서 가로로 겹치는 앞선 토막과 다른 칸 가운데 가장 위
@@ -666,6 +686,7 @@
       // 단 끝이나 처음의 좁은 빈 마디(줄 끝에 미리 적은 박자표·조표 따위)는 건너뛰어 이어 본다
       let next = last + 1;
       while (next < b.bars[0] && !keep[next] && (bars[next].sys === a.sys || bars[next].sys === b.sys) && bars[next].x1 - bars[next].x0 < 4 * model.SP) next++;
+      if (b.back != null && b.back === last && !breaks.has(last)) return true;
       return b.bars[0] === next && !breaks.has(last) && (a.verse === b.verse || a.n === 1 || b.n === 1);
     });
     return { list: out, link };
@@ -698,6 +719,8 @@
 
   /* ---------- 3. 받은 가사를 악보에 맞추기 ---------- */
 
+  // 찬양 가사에 흔한 낱말(줄을 그 가운데서 나누지 않는다). 긴 것부터
+  const WORDS = '할렐루야 하나님 예수님 십자가 아버지 어린양 호산나 아름다운 언제나 영원히 선하심 놀라운 위대한 거룩한 주님 예수 모든 영광 사랑 은혜 찬양 성령 거룩 능력 마음 영원 세상 생명 구원 보혈 경배 아멘 이름 소망 믿음 평화 평강 기쁨 감사 영혼 나라 보좌 임재 진리 자유 축복 약속 승리 부활 하늘 기도 말씀 진실 어둠 우리 당신 오직 높이 노래 예배 성전 교회 제단 불꽃 생수 보물 호흡 만물 만왕 임하'.split(' ');
   const isWide = ch => /[ᄀ-ᇿ⺀-鿿가-힣豈-﫿＀-￯]/.test(ch);
   const isWord = ch => /[0-9A-Za-zÀ-ɏ'’]/.test(ch);
   const charEm = ch => (isWide(ch) ? 1 : 'iljtfrI1\'’'.includes(ch) ? 0.32 : 'mwMW'.includes(ch) ? 0.86 : /[A-Z]/.test(ch) ? 0.66 : 0.55);
@@ -743,7 +766,7 @@
         const ri = Math.min(Math.max(t.verse, 0), s.blobs.length - 1), row = s.blobs[ri];
         for (const b of row) {
           const c = (b.a + b.b) / 2;
-          if (b.dash || c < t.x0 || c > t.x1) continue;
+          if (b.dash || b.skip || c < t.x0 || c > t.x1) continue;
           // 한글로 읽힌 덩이는 읽은 글자 수만큼 자리를 나눈다(폭으로 어림한 글자 수보다 낫다)
           const g = [...(b.text || '')], n = g.length && g.every(ch => isWide(ch) || ch === '\u25a1') ? g.length : b.n, w = (b.b - b.a + 1) / n;
           for (let q = 0; q < n; q++) slots.push({ k, sys: t.sys, ri, x: b.a + (q + 0.5) * w, w, blob: b, q, n, row, rep: t.rep, lane: t.lane });
@@ -758,8 +781,8 @@
     // 단 s에서 가로 a(앞 글자) 둘레의 음부터 b(다음 글자) 둘레의 음 앞까지의 길이 합(박). 읽은 길이가 없으면 0
     // 글자 자리와 음표 머리는 한 칸쯤 어긋날 수 있으므로, 앞 글자에 가장 가까운 음(쉼표가 아닌)부터 다음 글자에 가장 가까운 음 앞까지 더한다
     const nearOn = (tl, x) => { let k = -1, d = 1.6 * SP; tl.forEach((q, i) => { if (!q.rest && Math.abs(q.x - x) < d) { d = Math.abs(q.x - x); k = i; } }); return k; };
-    const longHold = (s, a, b) => {
-      const tl = s.time || [], i = nearOn(tl, a);
+    const longHold = (s, a, b, end) => {
+      const tl = (s.time || []).filter(q => end == null || q.x < end), i = nearOn(tl, a);
       if (i < 0) return 0;
       let j = b === Infinity ? tl.length : nearOn(tl, b);
       if (j < 0) j = tl.findIndex(q => q.x >= b - 0.6 * SP);
@@ -772,14 +795,33 @@
     const chOf = t => [...(t.blob.text || '')][t.q] || '';
     // 앞말에 붙는 글자: 조사 는·를·을·께·의·에는 늘, 이·은은 받침 있는 글자 뒤에서, 어미 서·요는 아·어·여·해 뒤에서(~아서, ~해요)
     const coda = ch => { const u = ch.charCodeAt(0) - 0xac00; return u >= 0 && u < 11172 && u % 28 > 0; };
-    const particle = (L, R) => { const r = chOf(R), l = chOf(L); return /^[는를을께의에]$/.test(r) || (/^[이은]$/.test(r) && coda(l)) || (/^[서요]$/.test(r) && /^[아어여해와워]$/.test(l)); };
+    const particle = (L, R) => { const r = chOf(R), l = chOf(L); return /^[는를을께의에]$/.test(r) || (/^[이은아]$/.test(r) && coda(l)) || (/^[서요]$/.test(r) && /^[아어여해와워]$/.test(l)); };
+    // 쉼표 뒤라도 줄을 시작할 수 없는 글자(이·은·아는 이 땅, 은혜, 아버지처럼 낱말의 첫 글자일 수 있어 뺀다)
+    const bound = (L, R) => particle(L, R) && !/^[이은아]$/.test(chOf(R));
     const wordEnd = (L, R) => /[면고며서니죠네요]/.test(chOf(L)) && !particle(L, R);
+    // 찬양 가사에 흔한 낱말은 그 가운데서 끊지 않는다(모 | 든, 하나 | 님, 영 | 광). 읽은 글자들을 이어 붙여 줄 끝 자리가 낱말 안에 드는지 본다
+    const flat = slots.map(chOf), inWord = new Uint8Array(N + 1);
+    for (let c = 0; c < N; c++) for (const w of WORDS) {
+      if (c + w.length > N) continue;
+      let ok = true;
+      for (let i = 0; i < w.length && ok; i++) ok = flat[c + i] === w[i];
+      if (ok) for (let i = 1; i < w.length; i++) inWord[c + i] = 1;
+    }
+    // 뒷말을 꾸미는 말 뒤(귀한 | 보물, 모든 | 것, 오신 | 주, 불타는 | 사랑)와 매인 이름씨 앞(되신 | 것, 나갈 | 때)은 낱말 덩어리 가운데다.
+    // ~한·~운·~든은 늘, ~신은 당신·자신이 아니면, ~는은 움직씨 줄기 뒤(타는, 부르는, 하시는, 있는)일 때. 너는·우리는 같은 '은/는'은 끊어도 된다
+    const modifier = c => {
+      const L = slots[c - 1], R = slots[c], l = chOf(L), r = chOf(R), p = c > 1 && slots[c - 2].k === L.k ? chOf(slots[c - 2]) : '';
+      if (r === '것' || (/^[때수]$/.test(r) && coda(l) && (l.charCodeAt(0) - 0xac00) % 28 === 8)) return true;
+      // 줄기 하·시·되 뒤는 늘 어미다(정죄하 | 지, 하시 | 네, 되 | 시며). 높임 신은 앞 줄기에 붙는다(되 | 신, 오 | 신)
+      if (/^[하시되]$/.test(l) || (r === '신' && /^[되하오주가보우이]$/.test(l))) return true;
+      return /^[한운든]$/.test(l) || (l === '신' && !/^[당자]$/.test(p)) || (l === '는' && /^[타르하시있없되추]$/.test(p));
+    };
     // 구절 사이로 볼 만큼 넓은 틈: 그 줄의 보통 틈의 세 배는 되어야 한다
     const far = row => Math.max(2.6 * SP, 3 * row.gap);
-    // 단 s에서 가로 x의 음부터 그 마디 끝까지 부르는 길이(박)
-    const barTail = (s, t, x) => {
-      const bi = t.bars.find(i => bars[i].x0 <= x && bars[i].x1 >= x);
-      if (bi == null) return 0;
+    // 단 s에서 가로 x의 음부터, 앞 글자(가로 from)가 든 마디의 끝까지 부르는 길이(박). x가 다음 마디면 0
+    const barTail = (s, t, x, from) => {
+      const bi = t.bars.find(i => bars[i].x0 <= from && bars[i].x1 >= from);
+      if (bi == null || x - 0.6 * SP >= bars[bi].x1) return 0;
       return (s.time || []).filter(q => q.x >= x - 0.6 * SP && q.x < bars[bi].x1).reduce((a, q) => a + q.d, 0);
     };
     for (let c = 1; c < N; c++) {
@@ -797,11 +839,13 @@
         pen[c] = !joined || after >= far(L.row) || before >= far(R.row) ? 0 : lead ? 0.9 : 0.3;
         // 이어지는 단 사이라도 앞 단 끝 글자의 음이 짧으면(1.5박 미만, 다음 구절을 여는 못갖춘 음 따위) 구절 중간이다
         if (joined && pen[c] < 0.6) {
-          const ls = systems[L.sys], sung = longHold(ls, L.x, Infinity), rs = systems[R.sys], rest = (rs.time || []).some(q => q.rest && q.x < R.x);
+          const ls = systems[L.sys], sung = longHold(ls, L.x, Infinity, tr.back != null ? tl.x1 : null), rs = systems[R.sys], rest = (rs.time || []).some(q => q.rest && q.x < R.x);
           if ((ls.time || []).length && sung > 0 && sung < 1.5 && !rest) pen[c] = 0.6;
           // 앞 단 끝 글자를 길게(1.5박 이상) 부르고 다음 단이 짧은 음으로 시작하면 구절 끝이다
           else if (sung >= 1.5 && longHold(rs, R.x, c + 1 < N && slots[c + 1].k === R.k ? slots[c + 1].x : Infinity) < 1.5) pen[c] = Math.min(pen[c], 0.1);
         }
+        // 토막이 바뀌어도 조사·붙는 어미로 줄을 시작하지 않는다(물 | 에서, 닮 | 아)
+        if (joined && particle(L, R)) pen[c] = Math.max(pen[c], 1.2);
         continue;
       }
       // 한 덩이로 읽힌 글자들 사이: 이어 쓴 낱말 안이 보통이지만, 글자 인식이 띄어 쓴 낱말을 붙여 읽은 곳일 수 있다.
@@ -809,7 +853,7 @@
       // 덩이 안의 글자 자리는 고르게 나눈 어림이라 부르는 길이는 약하게만 본다(1박 이상 부른 음 뒤)
       if (L.blob === R.blob) {
         const s = systems[list[L.k].sys], sung = longHold(s, L.x, R.x);
-        pen[c] = Math.max(0.8, 1.6 - (wordEnd(L, R) ? 0.6 : 0) - (sung >= 1 ? 0.6 : 0));
+        pen[c] = Math.max(modifier(c) ? 1.2 : 0.8, 1.6 - (wordEnd(L, R) ? 0.6 : 0) - (sung >= 1 ? 0.6 : 0));
         continue;
       }
       // 두 글자 사이에서 가장 넓게 빈 칸(붙임표가 놓인 틈은 구절 사이가 아니다)
@@ -833,9 +877,12 @@
       // 긴 음 다음 글자도 길게 부르면(영— 광—) 구절은 그 다음 글자까지다: 두 긴 음 사이보다 뒤 긴 음 다음이 낫다
       const next = rest ? 0 : longHold(s, R.x, c + 1 < N && slots[c + 1].k === R.k ? slots[c + 1].x : Infinity);
       // 긴 음 뒤에 같은 마디에서 2박 넘게 더 부르면 마디 가운데의 긴 음이다(성령의 불— 타는 교회): 구절 끝은 보통 마디 끝이나 못갖춘 음 앞이다
-      const tail = barTail(s, t, R.x);
+      const tail = barTail(s, t, R.x, L.x);
       // 조사·붙는 어미로 줄을 시작하지 않는다(앞 음이 길어도). 쉼표가 있으면 예외
-      if (rest) pen[c] = 0;
+      if (bound(L, R)) pen[c] = Math.max(pen[c], 1.2);
+      // 꾸미는 말·줄기 뒤는 쉼표가 있어도 낱말 덩어리 가운데다(부족한 (쉼) 나를). 길게(1.5박 이상) 부르면 줄이 넘칠 때 끊을 만한 자리로 남긴다(주를 위한— 성령의)
+      else if (modifier(c)) pen[c] = Math.max(rest ? 0 : pen[c], sung >= 1.5 ? 0.7 : 1.2);
+      else if (rest) pen[c] = 0;
       else if (particle(L, R)) pen[c] = Math.max(pen[c], 1.2);
       else if (sung >= 2 && next < 1.5 && tail < 2) pen[c] = 0;
       else if (sung >= 1.5 && next < 1.5) pen[c] = tail < 2 ? 0.15 : 0.4;
@@ -845,6 +892,8 @@
       // 이음 어미 뒤(다하여서 | 주 이름)는 조금 더 끊기 좋은 자리다
       if (wordEnd(L, R) && pen[c] > 0.2) pen[c] = Math.max(0.2, pen[c] - 0.3);
     }
+    // 흔한 낱말 가운데는 끊지 않는다(같은 줄로 이어지는 곳만)
+    for (let c = 1; c < N; c++) if (inWord[c] && pen[c] < 1.2) pen[c] = 1.2;
     return { slots, range, pen };
   }
 
@@ -1881,8 +1930,8 @@
         // 원본에서 긴 줄(줄여 붙여야 드는 줄)은 낱말 가운데를 끊는 것보다 나을 때만 쓴다
         const slack = Math.max(0, 1 - w / room), over = Math.max(0, w / room - 1);
         // 한두 글자만 남는 줄은 거의 언제나 구절이 잘못 나뉜 것이다
-        // 노래가 쉬어 가는 자리(값 0)는 줄이 짧아지더라도 끊는 편이 낫다
-        const v = f[q - a] + (q > a ? 3 * pen[q] - (pen[q] === 0 ? 1 : 0) : 0) + 1.5 * slack * slack + (over > 0 && c - q > 1 ? 1.5 + 3 * over : 0) + (b - a > 2 && c - q <= 2 ? (c - q === 1 ? 3 : 2) : 0);
+        // 노래가 쉬어 가는 자리(값 0)와 마디 끝의 긴 음 뒤(0.2 이하)는 줄이 짧아지더라도 끊는 편이 낫다
+        const v = f[q - a] + (q > a ? 3 * pen[q] - (pen[q] <= 0.2 ? 1 : 0) : 0) + 1.5 * Math.max(0, slack - 0.25) ** 2 + (over > 0 && c - q > 1 ? 1.5 + 3 * over : 0) + (b - a > 2 && c - q <= 2 ? (c - q === 1 ? 3 : 2) : 0);
         if (v < f[c - a]) { f[c - a] = v; from[c - a] = q; }
       }
       for (let c = b; c > a; c = from[c - a]) if (from[c - a] > a) start[from[c - a]] = 1;
