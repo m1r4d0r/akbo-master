@@ -1574,6 +1574,8 @@
       s.flags = n; s.flagL = ll; s.flagR = rr; s.beamed = ll.length > 0;
     }
     for (const s of stems) if (s.flags == null) countFlags(s);
+    // 빔·꼬리가 달린 음은 빈 머리일 수 없다: 구멍이 없고 속이 꽤 짙은(흐린 스캔이라 0.9에 못 미친) 머리는 찬 머리다
+    for (const s of stems) if (s.flags > 0) for (const h of s.heads) if (!h.filled && !h.hole && (h.env ? h.envFill : h.fill) >= 0.75) h.filled = true;
 
     /* --- 음표·임시표에 속한 연결 요소 표시 --- */
     const noteComp = new Set();
@@ -1958,7 +1960,8 @@
         // 숫자는 제 절반 칸의 거의 모든 행에 잉크가 있다(쉼표·음표 조각은 한쪽이 빈다)
         const rowsFull = (ya, yb) => { let n = 0, m = 0; for (let y = Math.round(ya); y <= Math.round(yb); y++) { m++; for (let x = x0; x <= x1; x++) if (sym[y * W + x]) { n++; break; } } return n >= 0.85 * m; };
         if (!rowsFull(st.top + 0.15 * SP, st.mid - 0.15 * SP) || !rowsFull(st.mid + 0.15 * SP, st.bottom - 0.15 * SP)) continue;
-        // 숫자를 읽지 못하므로 박자 바꿈으로는 치지 않고(뒤 마디들의 박자가 흐트러진다) 그 자리의 임시표만 지운다
+        // 숫자를 읽지 못하므로 곡의 박자 바꿈으로는 치지 않고(뒤 마디들의 박자가 흐트러진다) 그 마디만 제 길이로 보게 표시하고, 그 자리의 임시표는 지운다
+        (S.guessTimes = S.guessTimes || []).push({ x0, x1 });
         S.accs = S.accs.filter(a => !(a.x1 >= x0 - 2 && a.x0 <= x1 + 2));
       }
 
@@ -2657,6 +2660,7 @@
           const timeSig = (i === 0 && carry) || (r.S.midTimes || []).some(t => t.x0 >= lx - 2 && t.x1 <= firstX + 2);
           part.bars.push({
             voltaStart: volta, timeSig,
+            guessMeter: (r.S.guessTimes || []).some(t => t.x0 >= lx - 2 && t.x1 <= firstX + 2),
             events: c.events, staff: r,
             repStart: !!(c.left && c.left.repStart), repEnd: !!(c.right && c.right.repEnd),
             final: !!(c.right && c.right.thick && !c.right.repEnd && !c.right.repStart),
@@ -3095,6 +3099,8 @@
           cur = top ? +top[0] : L;
         }
         bar.L = cur;
+        // 숫자를 못 읽은 박자표 바로 뒤 마디: 박보다 짧고 1.5~3박이면 한 마디만 바뀐 박자(4/4 사이의 2/4 등)로 본다
+        if (bar.guessMeter) { const own = Math.round(bar.sum * 2) / 2; if (own >= 1.5 && own <= 3 && own < cur) bar.L = own; }
       });
     }
 
