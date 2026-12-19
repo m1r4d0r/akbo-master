@@ -2058,11 +2058,11 @@
       {
         const rx = 0.6 * HP, ry = 0.4 * HP, half = st.sp / 2;
         const onLine = y => st.lines.some(ly => Math.abs(ly - y) <= Math.max(1.5, st.t / 2 + 1));
-        const ring = (cx, cy) => {
+        const ring = (cx, cy, f = 1) => {
           const q = [0, 0, 0, 0], qn = [0, 0, 0, 0];
           let s = 0;
           for (let k = 0; k < 24; k++) {
-            const t = k * Math.PI / 12, x = Math.round(cx + rx * Math.cos(t)), y = Math.round(cy + ry * Math.sin(t));
+            const t = k * Math.PI / 12, x = Math.round(cx + f * rx * Math.cos(t)), y = Math.round(cy + f * ry * Math.sin(t));
             if (x < 0 || x >= W || y < 0 || y >= H) return null;
             const d = darkAt(x, y), qi = (Math.sin(t) < 0 ? 0 : 2) + (Math.cos(t) < 0 ? 0 : 1);
             s += d; q[qi] += d; qn[qi]++;
@@ -2087,8 +2087,11 @@
           if (busy(x)) continue;
           // 덧줄 자리(오선 아래위 두 줄까지)도 본다
           for (let p = -5; p <= 13; p++) {
-            const cy = st.bottom - p * half, r = ring(x, cy);
-            // 둘레가 고르게 짙어야 한다(진짜 빈 머리는 평균 0.85·사분면 최소 0.8 남짓, 조표·쉼표·글자 둘레는 0.7·0.6 아래)
+            const cy = st.bottom - p * half;
+            let r = ring(x, cy);
+            // 둘레가 고르게 짙어야 한다(진짜 빈 머리는 평균 0.85·사분면 최소 0.8 남짓, 조표·쉼표·글자 둘레는 0.7·0.6 아래).
+            // 머리가 조금 작은 글꼴(가늘게 기운 온음표)은 조금 작은 타원으로도 잰다
+            if (!r || r.mean < 0.78 || r.minQ < 0.7) r = ring(x, cy, 0.88);
             if (!r || r.mean < 0.78 || r.minQ < 0.7) continue;
             const iv = inner(x, cy);
             if (iv > 0.25) continue;
