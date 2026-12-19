@@ -1625,6 +1625,8 @@
       {
         const w = kw;
       if (w >= 0.5 && w <= 1.95 && h >= 1.3 && h < 2.28 && Math.abs(relY) <= 3.8 && (w <= 1.75 || st.t >= 3)) return 'rest8';
+      // 손으로 그린 듯 큼직한 8분쉼표: 16분쉼표보다 넓다(1.75칸 넘게)
+      if (w > 1.75 && w <= 2.1 && h >= 1.3 && h < 2.28 && Math.abs(relY) <= 1.5 && sh.fill >= 0.2 && sh.fill <= 0.5) return 'rest8';
       // 큼직하게 그린 4분쉼표: 오선 한가운데에 서서 위·아래 줄 가까이까지 닿는다
       if (w > 1.75 && w <= 2.1 && h >= 3.2 && h <= 4.0 && Math.abs(relY) <= 0.5 && sh.fill >= 0.3 && sh.fill <= 0.6 && sh.botRatio >= 0.45) return 'rest4';
       if (w >= 0.5 && w <= 1.75 && Math.abs(relY) <= 3.8) {
@@ -1730,8 +1732,11 @@
       const inDigit = (x, y) => digitLike.some(c => x >= c.x0 - 2 && x <= c.x1 + 2 && y >= c.y0 - 2 && y <= c.y1 + 2);
 
       const allStems = stems.filter(s => s.st === st && s.v.x > clefRight + 2 && !inDigit(s.v.x, (s.v.y0 + s.v.y1) / 2));
-      const headNear = (x, pos, maxDx) => allStems.some(s => s.heads.some(h => h.x > x && h.x - x <= maxDx && Math.abs(h.pos - pos) <= 1.3)) ||
-        holes.some(h => h.st === st && !h.used && !inDigit(h.x, h.y) && h.x > x && h.x - x <= maxDx && Math.abs(st.stepAt(h.y) - pos) <= 1.3);
+      // 임시표 상자 안의 머리(올림표의 세로획을 기둥으로, 가로획 교차를 머리로 본 것)는 조표 뒤의 음표가 아니다
+      const inAccBoxH = h => accidentals.some(a => a.st === st && h.x >= a.x0 - 0.3 * SP && h.x <= a.x1 + 0.3 * SP && Math.abs(h.y - a.y) < 2 * SP);
+      const headNear = (x, pos, maxDx) => allStems.some(s => s.heads.some(h => h.x > x && h.x - x <= maxDx && Math.abs(h.pos - pos) <= 1.3 && !inAccBoxH(h))) ||
+        // (올림표 가운데의 작은 네모 구멍은 머리가 아니다: 머리 구멍은 머리 폭의 절반은 된다)
+        holes.some(h => h.st === st && !h.used && h.w >= 0.5 * HP && !inDigit(h.x, h.y) && h.x > x && h.x - x <= maxDx && Math.abs(st.stepAt(h.y) - pos) <= 1.3);
 
       // 조표: 음자리표 뒤에 이어지는, 머리에 붙지 않은 임시표
       const myAcc = accidentals.filter(a => a.st === st && a.x > clefRight - 0.2 * SP).sort((a, b) => a.x - b.x);
@@ -1799,6 +1804,14 @@
             while (n < 7 && n < good.length && fits(good[n], seq[n], flat)) n++;
             if (n > 0) { S.keyFifths = flat ? -n : n; S.keyEnd = good[n - 1].x1; break; }
           }
+        }
+        // 조표는 차례가 정해져 있다(올림표 파 도 솔 레 라 미 시, 내림표 시 미 라 레 솔 도 파). 읽은 것의 음이름이 그 차례에서 앞쪽 몇 개 안에 들면
+        // 사이에 빠진 것(겹쳐 뭉개진 올림표)도 있는 것으로 센다(파·솔만 읽었으면 도도 있다: 3개)
+        if (S.keyAccs.length >= 2 && (S.keyAccs.every(a => a.type === 'sharp') || S.keyAccs.every(a => a.type === 'flat'))) {
+          const L = ['E', 'F', 'G', 'A', 'B', 'C', 'D'], sh = S.keyAccs[0].type === 'sharp', order = sh ? 'FCGDAEB' : 'BEADGCF';
+          const idx = S.keyAccs.map(a => order.indexOf(L[((Math.round(a.pos) + (S.clef === 'F' ? 2 : 0)) % 7 + 7) % 7]));
+          const top = Math.max(...idx);
+          if (idx.every(k => k >= 0) && new Set(idx).size === idx.length && top + 1 > S.keyAccs.length + S.keyMissed && top + 1 <= S.keyAccs.length + 2) S.keyMissed = top + 1 - S.keyAccs.length;
         }
         const lineN = S.keyAccs.length + S.keyMissed;
         const lineFlat = S.keyAccs.filter(a => a.type === 'flat').length > S.keyAccs.length / 2;
@@ -2037,7 +2050,8 @@
         const cands = [];
         for (let x = Math.ceil(S.xStart + 0.8 * HP); x < st.xR - 0.8 * HP; x++) {
           if (busy(x)) continue;
-          for (let p = -1; p <= 9; p++) {
+          // 덧줄 자리(오선 아래위 두 줄까지)도 본다
+          for (let p = -5; p <= 13; p++) {
             const cy = st.bottom - p * half, r = ring(x, cy);
             // 둘레가 고르게 짙어야 한다(진짜 빈 머리는 평균 0.85·사분면 최소 0.8 남짓, 조표·쉼표·글자 둘레는 0.7·0.6 아래)
             if (!r || r.mean < 0.78 || r.minQ < 0.7) continue;
@@ -2065,6 +2079,21 @@
           } else S.wholes.push({ x: c.x, y: c.y, pos: st.stepAt(c.y), ringed: true });
         }
       }
+      // 온음표로 잡힌 빈 머리 옆에 기둥(머리 높이에 한 끝이 닿는 2.4칸 넘는 세로선)이 붙어 있으면 2분음표다.
+      // 기둥 세로선은 머리 가장자리를 타고 머리 아래(위)까지 내려와 있기도 하다(덧줄 위의 낮은 음)
+      S.wholes = S.wholes.filter(w => {
+        for (const v of vlines) {
+          if (v.st !== st || v.isStem || v.barlike || v.inAcc || v.kind !== 'thin' || v.len < 2.4 * SP) continue;
+          const dx = v.x - w.x;
+          const up = dx > 0.3 * HP && dx < 1.0 * HP && v.y1 >= w.y - 0.7 * HP && v.y1 <= w.y + 1.0 * HP && v.y0 < w.y - 2 * SP;
+          const dn = -dx > 0.3 * HP && -dx < 1.0 * HP && v.y0 <= w.y + 0.7 * HP && v.y0 >= w.y - 1.0 * HP && v.y1 > w.y + 2 * SP;
+          if (!up && !dn) continue;
+          v.isStem = true;
+          S.stems.push({ v, st, dir: up ? 1 : -1, heads: [{ x: w.x, y: w.y, ring: true, filled: false, fill: 0, pos: w.pos }], x: v.x, flags: 0, flagR: [], flagL: [], ringed: true });
+          return false;
+        }
+        return true;
+      });
       const inWhole = c => S.wholes.some(w => Math.abs(c.cx - w.x) <= 1.2 * HP && Math.abs(c.cy - w.y) <= 0.7 * HP);
 
       // 오선을 지우며 위·아래 두 토막으로 갈린 4분쉼표·8분쉼표는 하나로 본다
@@ -2619,6 +2648,17 @@
     // opt.keyHint: 같은 악보를 다른 크기로 읽은 조표. 이 그림에서 조표를 하나도 못 읽었으면 그것을 쓴다
     // (작은 악보를 키운 그림에서는 조표가 음자리표·박자표와 붙어 못 읽는 일이 있다)
     let fifths = +Object.entries(fifthsVotes).sort((a, b) => b[1] - a[1] || Math.abs(+b[0]) - Math.abs(+a[0]))[0][0] || opt.keyHint || 0;
+    // 조표를 못 읽은 단(0)은 표가 많아도 조표가 없다는 증거가 약하다: 한쪽(올림표 또는 내림표)으로 읽힌 단이 0인 단보다 적지 않으면 그쪽에서 가장 많이 나온 값을 쓴다
+    {
+      const zero = fifthsVotes[0] || 0;
+      for (const sgn of [1, -1]) {
+        const side = Object.entries(fifthsVotes).filter(([f]) => Math.sign(+f) === sgn);
+        const n = side.reduce((m, [, v]) => m + v, 0);
+        if (n && n >= zero && n > (Object.entries(fifthsVotes).filter(([f]) => Math.sign(+f) === -sgn).reduce((m, [, v]) => m + v, 0))) {
+          fifths = +side.sort((a, b) => b[1] - a[1] || Math.abs(+b[0]) - Math.abs(+a[0]))[0][0];
+        }
+      }
+    }
     // 임시표로 조표 검산: 조표에 든 음에는 임시표를 붙이지 않는다.
     // 마디마다 음이름별 첫 음에 붙은 임시표를 세어, 3마디 이상 나오는 음이 거의(75%) 늘 같은 임시표를 달고 있으면
     // 조표를 놓친 것(올림표·내림표) 또는 하나 더 읽은 것(조표 끝 음에 제자리표)이다
