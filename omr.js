@@ -1635,7 +1635,7 @@
       // 손으로 그린 듯 큼직한 8분쉼표: 16분쉼표보다 넓다(1.75칸 넘게)
       if (w > 1.75 && w <= 2.3 && h >= 1.3 && h < 2.28 && Math.abs(relY) <= 1.5 && sh.fill >= 0.2 && sh.fill <= 0.5) return 'rest8';
       // 큼직하게 그린 4분쉼표: 오선 한가운데에 서서 위·아래 줄 가까이까지 닿는다
-      if (w > 1.75 && w <= 2.1 && h >= 3.2 && h <= 4.0 && Math.abs(relY) <= 0.5 && sh.fill >= 0.3 && sh.fill <= 0.6 && sh.botRatio >= 0.45) return 'rest4';
+      if (w > 1.75 && w <= 2.4 && h >= 3.0 && h <= 4.0 && Math.abs(relY) <= 0.5 && sh.fill >= 0.3 && sh.fill <= 0.6 && sh.botRatio >= 0.45) return 'rest4';
       if (w >= 0.5 && w <= 1.75 && Math.abs(relY) <= 3.8) {
         if (h >= 2.28 && h <= 4.0) {
           // 4분쉼표는 좁고 길며 위아래가 고르다. 16분쉼표는 넓고 위쪽이 무겁다.
