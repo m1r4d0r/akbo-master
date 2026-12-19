@@ -197,6 +197,24 @@
       const e = { id, rest: !!A.rest, rest0: !!A.rest, heads: heads0, heads0, d: A.d, d0: A.d, base: null, dots: 0, tie: false, tie0: false, del: false, del0: false, tiedIn: false, x, lyr: [], beam: null, added: true };
       b.all.splice(A.after ? i + 1 : i, 0, e);
     }
+    // 같은 틈에 넣은 음들은 원본 위에서 겹치지 않게 그 틈(앞뒤 원래 음 사이, 없으면 마디 끝까지)에 고르게 놓는다
+    for (const b of score.src) {
+      const list = b.all;
+      for (let i = 0; i < list.length;) {
+        if (!list[i].added) { i++; continue; }
+        let j = i;
+        while (j < list.length && list[j].added) j++;
+        const sp = (b.bottom - b.top) / 4;
+        const left = i > 0 ? list[i - 1].x : Math.min(b.x0 + sp, list[j] ? list[j].x - 2 * sp : b.x0 + sp);
+        const right = j < list.length ? list[j].x : Math.max(b.x1 - sp, left + 2 * sp);
+        for (let q = i; q < j; q++) {
+          const x = left + (right - left) * (q - i + 1) / (j - i + 1);
+          list[q].x = x;
+          for (const h of list[q].heads0) h.hx = x;
+        }
+        i = j;
+      }
+    }
     for (const b of score.src) for (const e of b.all) {
       const E = (edits && edits.get(e.id)) || {};
       e.del = E.del != null ? E.del : e.del0;
@@ -280,9 +298,11 @@
     // 조표는 곡의 첫 줄(첫 장의 첫 줄)에만 적는다. 둘째 줄부터는 음자리표만
     const prefix = 0.8 + 2.6 + (fifths && first ? 0.4 + 0.95 * fifths : 0) + (first ? 2.4 : 0.6);
     let fixed = prefix, flex = 0;
-    // 마디 폭은 가사와 음표 수를 따른다: 글자가 달린 음은 글자 폭만큼, 글자 없이 늘여 부르는 음·쉼표는 좁게(길이가 길어도 조금만 넓게).
+    // 마디 폭은 가사와 음표 수를 따른다: 글자가 달린 음은 글자 폭만큼(글자가 글처럼 붙어 보이게), 낱말이 바뀌는 자리만 반 글자쯤 띄운다.
+    // 글자 없이 늘여 부르는 음·쉼표는 좁게(길이가 길어도 조금만 넓게). 가사 있는 줄은 장 너비에 맞춰 늘이지 않는다(plan).
     // 가사가 없는 줄(연주 줄)은 음 길이대로 둔다. 줄 끝에 붙인 긴 음 마디(ln.tail)는 음표 하나 자리만 주고 늘이지 않는다
     const sung = ln.frags.some(g => g.ev.some(e => lyricsOf(ln, e).some(Boolean)));
+    let seenLyr = false;
     const bars = ln.frags.map(({ b, ev: list, start, end }) => {
       const sig = start && b.timeSig && !(first && b === ln.frags[0].b);
       const tailOnly = ln.tail && list.every(e => ln.tail.has(e));
@@ -291,12 +311,16 @@
         const acc = e.heads.some(h => h.show != null) ? 1.2 : 0;
         const lyr = lyricsOf(ln, e).some(Boolean);
         if (ln.tail && ln.tail.has(e)) { const w = 1.9 + e.dots * 0.7; fixed += acc + w; return { e, acc, w, fixed: true }; }
-        const nat = !sung || lyr ? 1.25 + 2.1 * Math.sqrt(Math.min(e.d, 4)) : 1.5 + 0.8 * Math.sqrt(Math.min(e.d, 4));
+        const dd = Math.sqrt(Math.min(e.d, 4));
+        const nat = !sung ? 1.25 + 2.1 * dd : lyr ? 1.3 + 0.7 * dd : 1.45 + 0.6 * dd;
         let need = 1.6 + e.dots * 0.6;
-        for (const s of lyricsOf(ln, e)) if (s) need = Math.max(need, width(s) * F + 0.55);
+        for (const s of lyricsOf(ln, e)) if (s) need = Math.max(need, width(s) * F + 0.12);
+        // 낱말 첫 글자 앞의 띄어쓰기(줄의 첫 글자는 빼고)
+        const pre = lyr && seenLyr && ln.spc && ln.spc.has(e) ? 0.38 * F : 0;
+        if (lyr) seenLyr = true;
         const w = Math.max(nat, need);
-        fixed += acc; flex += w;
-        return { e, acc, w };
+        fixed += acc + pre; flex += w;
+        return { e, acc, w, pre };
       });
       fixed += lead + tail;
       return { b, lead, tail, ev, start, end, sig };
@@ -311,7 +335,7 @@
       lo = Math.max(lo, y1 + 0.6, e.base < 4 && !up ? y1 + 3.5 : 4);
     }
     const above = Math.max(ln.frags.some(g => g.b.ending) ? 3.4 : 2.2, -hi + 0.4), below = Math.max(1.4, lo - 4 + 0.6);
-    return { ln, first, prefix, fixed, flex, bars, above, below, rows: ln.rows, height: above + 4 + below + ln.rows * F * 1.32 };
+    return { ln, first, prefix, fixed, flex, bars, sung, above, below, rows: ln.rows, height: above + 4 + below + ln.rows * F * 1.32 };
   }
   // 기둥 방향: 머리들이 가운데 줄(세 번째 줄)보다 아래면 위로
   function stemUp(e, clef) {
@@ -351,22 +375,24 @@
       const used = (pg.reduce((a, l) => a + l.height, 0) + GAP * (pg.length - 1)) * sp;
       let y = top0 + Math.max(0, (availH - used) / 2) + (opt.shift || 0);
       const boxes = [];
-      const placed = pg.map(l => {
-        // 남는 가로는 음 사이에 나눠 준다(너무 많이 늘이지는 않는다: 짧은 끝 줄)
-        const k = Math.min(1.9, (availW / sp - l.fixed) / l.flex);
+      const placed = pg.map((l, li) => {
+        // 가사 있는 줄은 글자 폭대로 두고 늘이지 않는다. 가사 없는 줄(연주 줄)만 남는 가로를 음 사이에 나눠 준다(너무 많이는 아니게)
+        const k = l.sung ? 1 : Math.max(1, Math.min(1.9, (availW / sp - l.fixed) / l.flex));
+        // 장 안의 줄은 첫 줄을 왼쪽, 다음 줄을 오른쪽에 번갈아 붙인다(줄이 하나뿐인 장은 왼쪽)
+        const lineW = (l.fixed + l.flex * k) * sp, left = li % 2 ? Math.max(MX, OUT_W - MX - lineW) : MX;
         const y0 = y + l.above * sp;
-        let x = MX + l.prefix * sp;
+        let x = left + l.prefix * sp;
         const bars = l.bars.map(B => {
           const x0 = x;
           x += B.lead * sp;
-          const ev = B.ev.map(E => { x += E.acc * sp; const hx = x + 0.65 * sp; x += E.w * (E.fixed ? 1 : k) * sp; return { e: E.e, hx, tail: !!E.fixed }; });
+          const ev = B.ev.map(E => { x += (E.acc + (E.pre || 0)) * sp; const hx = x + 0.65 * sp; x += E.w * (E.fixed ? 1 : k) * sp; return { e: E.e, hx, tail: !!E.fixed }; });
           x += B.tail * sp;
           if (!B.b.ok) boxes.push({ n: B.b.n, x: x0, y: y0 - 1.6 * sp, w: x - x0, h: 7.2 * sp });
           return { b: B.b, x0, x1: x, ev, start: B.start, end: B.end, sig: B.sig };
         });
         const row0 = y0 + (4 + l.below) * sp;
         y += (l.height + GAP) * sp;
-        return { src: l, y0, x0: MX, x1: x, bars, rowY: r => row0 + (r + 0.86) * F * 1.32 * sp, first: l.first };
+        return { src: l, y0, x0: left, x1: x, bars, rowY: r => row0 + (r + 0.86) * F * 1.32 * sp, first: l.first };
       });
       return { lines: placed, boxes, key: 'E' + p };
     });
@@ -381,7 +407,7 @@
   function scriptLines(score, cp) {
     const bySys = new Map(score.lines.map(l => [l.sys, l])), firstEv = score.bars[0] && score.bars[0].ev[0];
     const out = cp.slides.map(sl => sl.map(cl => {
-      const frags = [], lyr = new Map();
+      const frags = [], lyr = new Map(), spc = new Set();
       cl.segs.forEach((g, gi) => {
         const line = bySys.get(g.sys);
         if (!line) return;
@@ -399,10 +425,10 @@
           if (t.seg !== gi || t.dash || !t.s || !t.s.trim()) continue;
           const parts = [];
           for (const ch of t.s) { if (/[가-힣]/.test(ch) || !parts.length) parts.push(ch); else parts[parts.length - 1] += ch; }
-          parts.forEach((p, j) => toks.push({ s: p, x: t.x + (j - (parts.length - 1) / 2) * 1.2 * score.SP }));
+          parts.forEach((p, j) => toks.push({ s: p, sp: !!t.sp && j === 0, x: t.x + (j - (parts.length - 1) / 2) * 1.2 * score.SP }));
         }
         const pick = align(toks.map(t => t.x), on.map(e => e.x), score.SP, on.map(e => (e.tiedIn ? 1 : 0)));
-        pick.forEach((j, i) => { if (j >= 0) lyr.set(on[j], [(lyr.get(on[j]) || [''])[0] + toks[i].s]); });
+        pick.forEach((j, i) => { if (j < 0) return; if (toks[i].sp && !lyr.has(on[j])) spc.add(on[j]); lyr.set(on[j], [(lyr.get(on[j]) || [''])[0] + toks[i].s]); });
         // 짝을 못 지은 글자는 앞 글자(없으면 뒤 글자)에 붙인다
         pick.forEach((j, i) => {
           if (j >= 0) return;
@@ -413,7 +439,7 @@
           else if (b < pick.length) { const e = on[pick[b]]; lyr.set(e, [toks[i].s + lyr.get(e)[0]]); }
         });
       });
-      return { frags, rows: 1, lyr, first: frags.length > 0 && frags[0].ev[0] === firstEv };
+      return { frags, rows: 1, lyr, spc, first: frags.length > 0 && frags[0].ev[0] === firstEv };
     }));
     // 줄 끝 글자 뒤의 가사 없는 음(길게 끄는 음, 쉼표: 예수 만물의 주—)은 어느 줄에도 들지 않아 빠진다.
     // 같은 단에서 다음 줄의 음이 나오기 전까지(두 마디까지)를 그 줄 끝에 붙이고, 음표 하나 들어갈 자리만 준다(ln.tail)

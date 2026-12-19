@@ -38,13 +38,15 @@ if (dir) await page.locator('#out .slide').first().screenshot({ path: path.join(
 await page.keyboard.press('ArrowDown'); await settle();
 const t2 = await top();
 console.log('↓ 키', Math.abs((t2 - t1) - stepPx) < stepPx * 0.6 ? '통과' : '실패', +(t2 - t1).toFixed(1));
-await page.locator(`.m-nt[data-id="${id}"]`).dblclick(); await settle();
+// 고치는 창은 뒤를 덮으므로 창의 '되돌리기'로 처음 읽은 대로 돌린다
+await page.click('#lens [data-op="revert"]'); await settle();
 const t3 = await top(), s3 = await sig();
 console.log('되돌리기', Math.abs(t3 - t0) < 1 && (await page.locator('.m-nt.ed').count()) === 0 && s3 === s0 ? '통과' : '실패', JSON.stringify([t0, t3, s0 === s3]));
-// 확대 창: 점을 누르면 뜬다
+// 확대 창: 점을 누르면 뜨고, 뒤를 막이 덮는다. 막을 누르면 닫힌다
+await page.keyboard.press('Escape'); await page.waitForTimeout(200);
 await page.locator(`.m-nt[data-id="${id}"]`).click(); await page.waitForTimeout(300);
-const lensOn = await page.locator('#lens').isVisible(), info0 = await page.textContent('#lens .lens-info');
-console.log('확대 창', lensOn && /마디/.test(info0) ? '통과' : '실패', info0);
+const lensOn = await page.locator('#lens').isVisible(), info0 = await page.textContent('#lens .lens-info'), scrimOn = await page.locator('#scrim').isVisible();
+console.log('확대 창', lensOn && scrimOn && /마디/.test(info0) ? '통과' : '실패', info0);
 if (dir) await page.locator('.sheet').screenshot({ path: path.join(dir, 'notes_sheet.png') });
 // 길이 키(8), 점(.), 지우기(Delete), 되돌리기(Ctrl+Z), 초기화
 await page.keyboard.press('Digit8'); await settle();
@@ -57,23 +59,32 @@ const delOn = await page.locator(`.m-nt.del[data-id="${id}"]`).count();
 await page.keyboard.press('Control+KeyZ'); await settle();
 const delOff = await page.locator(`.m-nt.del[data-id="${id}"]`).count();
 console.log('지우기·되돌리기', delOn === 1 && delOff === 0 ? '통과' : '실패');
+// 창을 닫고(창이 뜬 동안은 뒤가 막혀 있다) 악보 칸의 초기화를 누른다
+await page.keyboard.press('Escape'); await page.waitForTimeout(200);
 const resetOn = await page.isEnabled('#engReset');
 await page.click('#engReset'); await settle();
 const s4 = await sig();
 console.log('초기화', resetOn && !(await page.isEnabled('#engReset')) && (await page.locator('.m-nt.ed').count()) === 0 && s4 === s0 ? '통과' : '실패');
 // ←→ 키로 다음 음
+await page.locator(`.m-nt[data-id="${id}"]`).click(); await page.waitForTimeout(300);
 const before = await page.getAttribute('.m-nt.on', 'data-id');
 await page.keyboard.press('ArrowRight'); await page.waitForTimeout(200);
 console.log('→ 키', (await page.getAttribute('.m-nt.on', 'data-id')) !== before ? '통과' : '실패');
 // 다시 그린 장의 음을 누르면 그 음이 골라지고 장 위에 고리가 생긴다
 {
-  // 고른 점의 장 위 고리 자리를 누른다
-  const ring = await page.locator('#out .e-sel').first().boundingBox();
+  // 장을 누르면 크게 보기가 뜨고, 그 안에서 고른 음의 고리 자리를 누르면 그 음이 골라진다
+  const ringEl = page.locator('#out .e-sel').first(), ring = await ringEl.boundingBox();
+  const pic = await page.evaluate(() => { const r = document.querySelector('#out .e-sel').closest('.pic').getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, p: [...document.getElementById('out').children].indexOf(document.querySelector('#out .e-sel').closest('.slide')) }; });
   await page.keyboard.press('ArrowRight'); await page.waitForTimeout(300);
   const before2 = await page.getAttribute('.m-nt.on', 'data-id');
-  await page.mouse.click(ring.x + ring.width / 2, ring.y + ring.height / 2); await page.waitForTimeout(400);
+  await page.keyboard.press('Escape'); await page.waitForTimeout(200);
+  await page.locator('#out .slide').nth(pic.p).locator('.pic').click({ position: { x: 8, y: 8 } }); await page.waitForTimeout(300);
+  const zoomOn = await page.locator('#zoom').isVisible();
+  const zc = await page.locator('#zoomCv').boundingBox();
+  await page.mouse.click(zc.x + (ring.x + ring.width / 2 - pic.x) / pic.w * zc.width, zc.y + (ring.y + ring.height / 2 - pic.y) / pic.h * zc.height); await page.waitForTimeout(400);
   const after2 = await page.getAttribute('.m-nt.on', 'data-id');
-  console.log('장 위 음 누르기', ring && after2 && after2 !== before2 && (await page.locator('#out .e-sel').count()) > 0 ? '통과' : '실패', before2, '→', after2);
+  console.log('장 크게 보기에서 음 누르기', zoomOn && after2 && after2 !== before2 && !(await page.locator('#zoom').isVisible()) ? '통과' : '실패', before2, '→', after2);
+  await page.keyboard.press('Escape'); await page.waitForTimeout(200);
 }
 // 붉은 칸을 누르면 그 마디의 첫 음을 고른다
 {

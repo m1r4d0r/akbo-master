@@ -245,27 +245,45 @@
 /* 손가락 화면: 작은 점 둘레를 눌러도 잡히게 */
 @media (pointer: coarse) { .m-nt::before { content: ""; position: absolute; inset: -7px; border-radius: 50%; } }
 .m-nt.del { border-color: #868e96; background: color-mix(in srgb, #868e96 18%, transparent); opacity: .7; }
-/* 고른 음 둘레를 키운 창 */
-.lens { position: absolute; z-index: 5; width: max-content; max-width: calc(100% - 8px); padding: 8px; border-radius: 10px; background: var(--surface, #fff); box-shadow: 0 6px 24px rgb(0 0 0 / .22), 0 0 0 1px var(--line, #ddd); }
-.lens canvas { display: block; border-radius: 6px; cursor: ns-resize; touch-action: none; }
-.lens-head { display: flex; align-items: center; gap: 6px; margin: 6px 2px 4px; max-width: 320px; }
+/* 뒤를 덮는 막: 고치는 창·크게 보기가 뜨면 나머지를 어둡게 덮는다. 막을 누르면 창이 닫힌다 */
+.scrim { position: fixed; inset: 0; z-index: 60; background: rgb(14 43 40 / .42); }
+/* 고른 음 둘레를 키운 창: 그 음 가까이에 뜬다(화면 안에 들게) */
+.lens { position: fixed; z-index: 61; width: max-content; max-width: calc(100vw - 16px); padding: 10px; border-radius: 14px; background: var(--surface, #fff); box-shadow: 0 10px 32px rgb(0 0 0 / .3), 0 0 0 1px var(--line, #ddd); }
+.lens canvas { display: block; border-radius: 8px; cursor: ns-resize; touch-action: none; }
+.lens-head { display: flex; align-items: center; gap: 6px; margin: 8px 2px 6px; max-width: 340px; }
 .lens-info { flex: 1; margin: 0; font-size: 13px; font-weight: 600; }
-.lens-head button { flex: none; width: 30px; height: 28px; border-radius: 6px; font-size: 13px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
-.lens { scroll-margin: 12px 0 96px; }
-.lens-tools { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; max-width: 320px; }
-.lens-tools button { min-width: 30px; height: 28px; padding: 0 7px; border-radius: 6px; font-size: 13px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
-.lens-tools button:hover { background: var(--tint); }
-.lens-tools button:disabled { opacity: .45; cursor: default; }
-.lens-tools button[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: #fff; }
-.lens-tools .sep { width: 6px; }
-.lens-tools .row-break { flex-basis: 100%; height: 2px; }
-.lens-keys { margin: 6px 2px 0; font-size: 11px; color: var(--muted, #6b7280); max-width: 320px; }
+.lens-head button { flex: none; width: 34px; height: 32px; border-radius: 8px; font-size: 13px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.lens-tools { display: flex; flex-direction: column; gap: 6px; max-width: 340px; }
+/* 단추 묶음: 이름 · 단추들. 묶음마다 한 줄 */
+.lg { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.lg.end { justify-content: flex-end; padding-top: 4px; border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.lgl { width: 44px; flex: none; font-size: 12px; color: var(--mute); }
+.lg button, .float-bar button { min-width: 34px; height: 32px; padding: 0 9px; border-radius: 8px; font-size: 13px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.lg button:hover, .float-bar button:hover { background: var(--tint); }
+.lg button:disabled { opacity: .45; cursor: default; }
+.lg button[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: #fff; }
+.lens-keys { margin: 8px 2px 0; font-size: 11px; color: var(--mute); max-width: 340px; }
+/* 작은 떠 있는 막대: 두 음 잇기, 여기에 넣기 */
+.float-bar { position: fixed; z-index: 55; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: calc(100vw - 16px); padding: 8px 10px; border-radius: 12px; background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / .22), 0 0 0 1px var(--line); font-size: 13px; }
+.float-bar .fb-title { margin: 0 4px 0 0; font-weight: 700; }
+.ins-menu { flex-direction: column; align-items: stretch; }
+.ins-menu .fb-title { margin: 0 0 2px; }
+.float-bar button:disabled { opacity: .4; cursor: default; }
+/* 넣을 자리 표시 */
+.ins-caret { position: absolute; z-index: 4; width: 0; border-left: 3px solid var(--p5); pointer-events: none; }
+.m-nt.pick2 { outline: 3px solid var(--p5); outline-offset: 2px; z-index: 1; }
 /* 손가락으로 쓰는 화면: 자판 설명은 감추고 단추를 키운다 */
 @media (pointer: coarse) {
   .lens-keys { display: none; }
-  .lens-tools button, .lens-head button { min-width: 36px; height: 36px; font-size: 15px; }
-  .lens-head button { width: 36px; }
+  .lg button, .lens-head button, .float-bar button { min-width: 40px; height: 40px; font-size: 15px; }
 }
+/* 화면 장 크게 보기 */
+.zoom { position: fixed; z-index: 61; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(92vw, calc((100vh - 120px) * 16 / 9)); padding: 10px; border-radius: 14px; background: var(--surface); box-shadow: 0 12px 40px rgb(0 0 0 / .35); }
+.zoom-head { display: flex; align-items: center; gap: 6px; margin: 0 2px 8px; }
+.zoom-head b { flex: 1; font-size: 15px; }
+.zoom-head button { width: 40px; height: 36px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.zoom canvas { display: block; width: 100%; height: auto; border-radius: 8px; background: var(--bg, #fff); box-shadow: 0 0 0 1px var(--line); cursor: zoom-out; }
+.slide .pic { cursor: zoom-in; }
 /* 다시 그린 장 위의 고른 음 */
 .slide .e-sel { position: absolute; transform: translate(-50%, -50%); border: 3px solid #1c7ed6; border-radius: 50%; box-shadow: 0 0 0 3px rgb(28 126 214 / .25); pointer-events: none; }
 .slide .bad { cursor: pointer; }

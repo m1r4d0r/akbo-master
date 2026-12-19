@@ -9,7 +9,7 @@
   // pins: 사람이 잡아 준 구간(줄 이름표 → { from, to }), sel: 고른 줄의 이름표, pick: 구간을 잡는 중에 먼저 누른 글자 자리,
   // cap: 쪽이 많아 뒤쪽을 읽지 않았을 때 그 알림,
   // staff: 오선 크기(1이 가장 큰 것, 가사 글자의 크기는 따라 줄지 않는다), shift: 줄 전체를 위아래로 옮긴 만큼(1080 높이에서의 화소, 아래가 +)
-  const st = { reading: null, model: null, lines: 2, lyric: 1.6, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '', R: null, score: null, edits: new Map(), hist: [], nsel: null, keys: [], keyFix: null, keySeen: false, dots: true };
+  const st = { reading: null, model: null, lines: 2, lyric: 1.6, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '', R: null, score: null, edits: new Map(), hist: [], nsel: null, keys: [], keyFix: null, keySeen: false, dots: true, multi: [], ins: null };
   const say = t => { $('msg').textContent = t || ''; };
   // 시험 도구가 들여다볼 수 있게(주소에 ?debug가 있을 때만)
   if (/[?&]debug\b/.test(location.search)) self.__akbo = st;
@@ -72,7 +72,7 @@
     if (st.model) { st.title = ''; $('titleIn').value = ''; }
     const keep = st.model ? '' : st.text;
     stopPlay(true);
-    st.model = model; st.R = R; st.keyFix = null; st.keySeen = false; st.slurFrom = null; st.edits = new Map(); st.hist = []; st.nsel = null; st.keys = []; st.cap = cap; st.text = keep; st.pins = {}; st.moves = {}; st.sel = null; st.pick = null; $('lyricIn').value = keep;
+    st.model = model; st.R = R; st.keyFix = null; st.keySeen = false; st.multi = []; st.edits = new Map(); st.hist = []; st.nsel = null; st.keys = []; st.cap = cap; st.text = keep; st.pins = {}; st.moves = {}; st.sel = null; st.pick = null; $('lyricIn').value = keep;
     drawPage();
     $('empty').hidden = true; $('stage').hidden = false;
     replan();
@@ -355,18 +355,17 @@
   const evOrder = () => { const out = []; let last = null; for (const h of heads()) { if (h.del || h.ev === last) continue; out.push(h); last = h.ev; } return out; };
   // 이음줄: 높이가 다른 다음 음으로 잇는 줄(붙임줄과 같은 표시를 쓰고, 다음 음의 높이가 다르면 이음줄로 그린다)
   const slurNext = q => { if (!q || q.rest || !q.tie) return false; const L = evOrder(), i = L.findIndex(p => p.ev === q.ev), n = L[i + 1]; return !!(n && !n.rest && n.s !== q.s); };
-  // 끼워 넣기: 고른 음의 앞이나 뒤에 같은 길이의 음표(같은 높이)나 쉼표를 넣고 그 음을 고른다
+  // 끼워 넣기: 옆 음(at)의 앞이나 뒤에 음표(높이 s)나 쉼표를 길이 d로 넣는다(원본 빈 곳을 오른쪽 클릭해 뜨는 메뉴에서)
   let addSeq = 0;
-  function insert(q, after, rest) {
+  function insertAt(at, after, rest, d, s) {
     keep();
     const id = 'n' + Date.now().toString(36) + (addSeq++);
-    const d = [4, 2, 1, 0.5, 0.25, 0.125].some(b => Math.abs(q.d - b) < 1e-6 || Math.abs(q.d - 1.5 * b) < 1e-6) ? q.d : 1;
-    st.edits.set(id, { add: { at: q.ev, after, rest, d, s: q.rest ? null : q.s } });
+    st.edits.set(id, { add: { at, after, rest, d, s: rest ? null : s } });
     replan();
-    const now = heads().find(p => p.ev === id);
-    if (now) { st.nsel = now.id; tone(now); }
     paintNotes();
-    say(`${rest ? '쉼표' : '음표'}를 ${after ? '뒤에' : '앞에'} 넣었습니다. 높이와 길이를 고르세요.`);
+    const now = heads().find(p => p.ev === id);
+    if (now) { tone(now); seekTo(now.id); }
+    say(`${rest ? '쉼표' : '음표'}를 넣었습니다(${durName(d)}). 점을 누르면 고칠 수 있고, Ctrl+Z로 되돌립니다.`);
   }
   // 여러 음을 한 번에 고친다(되돌리기 한 번에 함께 돌아온다)
   function bulk(ids, fn) {
@@ -378,17 +377,6 @@
     }
     replan();
   }
-  // 이음줄 잇기: 고른 음에서 '이음줄'을 누르고 끝 음을 누르면 그 사이 음들을 잇는다
-  function makeSlur(a, b, pick) {
-    const L = evOrder();
-    let i = L.findIndex(p => p.ev === a), j = L.findIndex(p => p.ev === b);
-    if (i < 0 || j < 0 || i === j) { paintNotes(); return; }
-    if (i > j) [i, j] = [j, i];
-    bulk(L.slice(i, j).filter(p => !p.rest).map(p => p.ev), E => { E.tie = true; });
-    st.nsel = (headOf(pick) || L[i]).id;
-    paintNotes();
-    say(`${j - i + 1}음을 이음줄로 묶었습니다. 그 첫 음에서 '이음줄'을 다시 누르면 풉니다.`);
-  }
   const ops = {
     pitch: (q, d) => edit(q, E => { if (q.rest) return; const H = headEdit(E, q); H.s = q.s + d; delete H.alt; }),
     acc: (q, d) => edit(q, E => { if (q.rest) return; const H = headEdit(E, q); H.s = q.s; H.alt = Math.max(-2, Math.min(2, q.alt + d)); }),
@@ -398,25 +386,22 @@
     // 끼워 넣은 음은 지우면 없어진다(되돌리기로 살린다)
     del: q => (q.added ? ops.revert(q) : edit(q, E => { E.del = !q.del; })),
     rest: q => edit(q, E => { E.rest = !q.rest; }),
-    insBefore: q => insert(q, false, false),
-    insAfter: q => insert(q, true, false),
-    insRest: q => insert(q, true, true),
-    slur: q => {
-      if (q.rest) { say('쉼표에서는 이음줄을 시작할 수 없습니다.'); return; }
-      if (st.slurFrom) { st.slurFrom = null; showLens(); say('이음줄 잇기를 그만두었습니다.'); return; }
-      if (slurNext(q)) {
-        // 이어진 이음줄을 끝까지 푼다
-        const L = evOrder(), ids = [];
-        for (let i = L.findIndex(p => p.ev === q.ev); i >= 0 && i < L.length - 1 && L[i].tie && !L[i + 1].rest && L[i + 1].s !== L[i].s; i++) ids.push(L[i].ev);
-        bulk(ids, E => { E.tie = false; });
-        st.nsel = q.id; paintNotes();
-        say('이음줄을 풀었습니다.');
-        return;
-      }
-      st.slurFrom = q.ev; showLens();
-      say('이음줄을 끝낼 음을 누르세요(원본의 점이나 창 안). Esc로 그만둡니다.');
+    // 잇기 풀기: 붙임줄은 그 줄만, 이음줄은 이어진 데까지 푼다
+    untie: q => {
+      if (!slurNext(q)) { edit(q, E => { E.tie = false; }); return; }
+      const L = evOrder(), ids = [];
+      for (let i = L.findIndex(p => p.ev === q.ev); i >= 0 && i < L.length - 1 && L[i].tie && !L[i + 1].rest && L[i + 1].s !== L[i].s; i++) ids.push(L[i].ev);
+      bulk(ids, E => { E.tie = false; });
+      paintNotes();
+      say('이음줄을 풀었습니다.');
     },
-    revert: q => { if (!st.edits.has(q.ev)) return; keep(); st.edits.delete(q.ev); replan(); const now = headOf(q.id) || heads().find(p => p.ev === q.ev); st.nsel = now ? now.id : null; if (now) tone(now); paintNotes(); }
+    revert: q => {
+      if (!st.edits.has(q.ev)) return;
+      keep();
+      // 넣은 음을 없애면, 그 음 옆에 기대어 넣은 음들은 없앤 음의 자리를 물려받아 남는다
+      const gone = st.edits.get(q.ev).add;
+      if (gone) for (const [id, E] of st.edits) if (E.add && E.add.at === q.ev) st.edits.set(id, Object.assign({}, E, { add: Object.assign({}, E.add, { at: gone.at, after: gone.after }) }));
+      st.edits.delete(q.ev); replan(); const now = headOf(q.id) || heads().find(p => p.ev === q.ev); st.nsel = now ? now.id : null; if (now) tone(now); paintNotes(); }
   };
   function undoEdit() {
     if (!st.hist.length) return;
@@ -438,11 +423,11 @@
     $('tgDots').hidden = !st.score;
     keyBox();
     badBox();
-    if (!dotsOn()) { $('lens').hidden = true; markSlides(); return; }
+    if (!dotsOn()) { hideLens(); markSlides(); return; }
     const { W, H } = st.model;
     for (const q of heads()) {
       const el = document.createElement('i');
-      el.className = 'm-nt' + (q.rest ? ' rest' : '') + (q.del ? ' del' : q.ed ? ' ed' : q.ok ? '' : ' bad') + (q.id === st.nsel ? ' on' : '');
+      el.className = 'm-nt' + (q.rest ? ' rest' : '') + (q.del ? ' del' : q.ed ? ' ed' : q.ok ? '' : ' bad') + (q.id === st.nsel ? ' on' : '') + (st.multi.includes(q.id) ? ' pick2' : '');
       el.dataset.id = q.id;
       el.style.cssText = `left:${pct(q.x, W)};top:${pct(q.y, H)};width:${pct(1.5 * q.sp, W)};height:${pct(1.1 * q.sp, H)}`;
       box.append(el);
@@ -452,15 +437,18 @@
     markNow();
   }
   // 고른 음 둘레를 키운 창: 원본 그림과 겹친 점, 음 이름과 길이, 고치는 단추
+  // 막(scrim): 고치는 창이나 크게 보기가 떠 있으면 뒤를 덮는다
+  const syncScrim = () => { $('scrim').hidden = $('lens').hidden && $('zoom').hidden; };
+  function hideLens() { $('lens').hidden = true; syncScrim(); }
   function showLens() {
     const lens = $('lens'), q = st.nsel && headOf(st.nsel);
-    if (!q) { lens.hidden = true; return; }
-    lens.hidden = false;
+    if (!q || !dotsOn()) { hideLens(); return; }
+    lens.hidden = false; syncScrim();
     const { W, H, g0 } = st.model, sp = q.sp, stage = $('stage');
     const x0 = Math.max(0, Math.round(q.x - 7 * sp)), x1 = Math.min(W - 1, Math.round(q.x + 7 * sp));
     const y0 = Math.max(0, Math.round(q.top - 4.5 * sp)), y1 = Math.min(H - 1, Math.round(q.top + 8.5 * sp));
     const w = x1 - x0 + 1, h = y1 - y0 + 1;
-    const cssW = Math.min(320, stage.clientWidth - 8), k = cssW / w, cssH = Math.round(h * k), dpr = window.devicePixelRatio || 1;
+    const cssW = Math.min(340, innerWidth - 40), k = cssW / w, cssH = Math.round(h * k), dpr = window.devicePixelRatio || 1;
     const cv = lens.querySelector('canvas');
     cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr); cv.style.width = cssW + 'px'; cv.style.height = cssH + 'px';
     const src = new ImageData(w, h);
@@ -488,22 +476,17 @@
     lens.querySelector('[data-op="del"]').textContent = q.del ? '살리기' : '지우기';
     lens.querySelector('[data-op="revert"]').disabled = !st.edits.has(q.ev);
     lens.querySelector('[data-op="rest"]').textContent = q.rest ? '음표로' : '쉼표로';
-    const sb = lens.querySelector('[data-op="slur"]');
-    sb.setAttribute('aria-pressed', String(st.slurFrom === q.ev || slur));
-    sb.textContent = st.slurFrom === q.ev ? '끝 음 고르기…' : slur ? '이음줄 풀기' : '이음줄';
-    lens.querySelector('[data-op="tie"]').setAttribute('aria-pressed', String(q.tie && !q.rest && !slur));
-    for (const b of lens.querySelectorAll('[data-op="up"], [data-op="down"], [data-op="sharp"], [data-op="flat"], [data-op="tie"], [data-op="slur"]')) b.disabled = q.rest;
+    const ut = lens.querySelector('[data-op="untie"]');
+    ut.hidden = !(q.tie && !q.rest);
+    ut.textContent = slur ? '이음줄 풀기' : '붙임줄 풀기';
+    for (const b of lens.querySelectorAll('[data-op="up"], [data-op="down"], [data-op="sharp"], [data-op="flat"]')) b.disabled = q.rest;
     for (const b of lens.querySelectorAll('[data-dur]')) b.setAttribute('aria-pressed', String(Math.abs(+b.dataset.dur - q.d) < 1e-6 || Math.abs(1.5 * +b.dataset.dur - q.d) < 1e-6));
-    // 창의 자리: 그 음의 오선 아래(자리가 모자라면 위)
-    const sx = stage.clientWidth / W, sy = stage.clientHeight / H;
-    let left = q.x * sx - cssW / 2;
-    left = Math.max(4, Math.min(stage.clientWidth - cssW - 4, left));
-    const below = (q.top + 9 * sp) * sy, above = (q.top - 5 * sp) * sy - lens.offsetHeight;
+    // 창의 자리: 화면에서 그 음의 오선 아래(자리가 모자라면 위), 화면 밖으로 나가지 않게
+    const sr = stage.getBoundingClientRect(), sx = sr.width / W, sy = sr.height / H, lw = lens.offsetWidth, lh = lens.offsetHeight;
+    const left = Math.max(8, Math.min(innerWidth - lw - 8, sr.left + q.x * sx - lw / 2));
+    const below = sr.top + (q.top + 9 * sp) * sy, above = sr.top + (q.top - 5 * sp) * sy - lh;
     lens.style.left = left + 'px';
-    lens.style.top = (below + lens.offsetHeight <= stage.clientHeight || above < 0 ? below : above) + 'px';
-    // 좁은 화면에서는 창이 화면 밖(아래 조작 막대 뒤)으로 나가지 않게 당겨 보인다
-    const r = lens.getBoundingClientRect();
-    if (r.bottom > window.innerHeight - 80 || r.top < 0) lens.scrollIntoView({ block: 'nearest' });
+    lens.style.top = (below + lh <= innerHeight - 8 ? below : above >= 8 ? above : Math.max(8, innerHeight - lh - 8)) + 'px';
   }
   // 읽는 차례로 앞뒤 음을 고른다
   function step(q, d) {
@@ -511,12 +494,9 @@
     choose(all[j].id, true);
   }
   function choose(id, follow) {
-    // 이음줄을 잇는 중이면 누른 음이 끝 음이다
-    if (st.slurFrom) {
-      const a = st.slurFrom, b = headOf(id);
-      st.slurFrom = null;
-      if (b && b.ev !== a) { makeSlur(a, b.ev, id); return; }
-    }
+    clearPick2();
+    // 장에서 고른 음이면 원본 칸을 그 음이 보이게 먼저 옮긴다(창이 그 음 가까이에 뜨도록)
+    if (follow) { const el = $('notes').querySelector(`[data-id="${id}"]`); if (el) el.scrollIntoView({ block: 'center', inline: 'nearest' }); }
     st.nsel = id;
     for (const o of $('notes').children) o.classList.toggle('on', o.dataset.id === id);
     showLens();
@@ -524,8 +504,6 @@
     tone(headOf(id));
     // 멈춰 있을 때 음을 고르면 재생은 그 음에서 시작한다
     seekTo(id);
-    // 장에서 고른 음이면 원본 칸을 그 음이 보이게 옮긴다
-    if (follow) { const el = $('notes').querySelector(`[data-id="${id}"]`); if (el) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' }); }
   }
   // 다시 그린 장 위에 고른 음의 고리를 둔다
   function markSlides() {
@@ -540,20 +518,150 @@
       $('out').children[p].firstChild.append(el);
     });
   }
-  // 다시 그린 장의 음을 누르면 그 음을 고른다
+  // 화면 장을 누르면 크게 본다. 다시 그린 장의 붉은 칸을 누르면 그 마디의 첫 음을 고른다
   $('out').addEventListener('click', e => {
-    if (!st.plan || !st.plan.engraved || e.target.closest('button')) return;
+    if (e.target.closest('button, .ln')) return;
     const pic = e.target.closest('.pic');
     if (!pic) return;
-    const p = [...$('out').children].indexOf(pic.parentNode), r = pic.getBoundingClientRect();
-    const x = (e.clientX - r.left) / r.width * OUT_W, y = (e.clientY - r.top) / r.height * OUT_H;
-    let best = null, bd = Infinity;
-    for (const q of SheetEngrave.spots(st.score, st.plan, p)) { const d = Math.hypot((q.x - x) / q.sp, (q.y - y) / q.sp); if (d < bd) { bd = d; best = q; } }
-    if (best && bd <= 2) { choose(best.id, true); return; }
-    // 붉은 칸의 빈 곳을 누르면 그 마디의 첫 음을 고른다
     const bad = e.target.closest('.bad');
-    if (bad) { const q = heads().find(z => String(z.n) === bad.dataset.n && !z.del); if (q) choose(q.id, true); }
+    if (bad && st.plan && st.plan.engraved) { const q = heads().find(z => String(z.n) === bad.dataset.n && !z.del); if (q) choose(q.id, true); return; }
+    openZoom([...$('out').children].indexOf(pic.parentNode));
   });
+  let zoomP = -1;
+  function openZoom(p) {
+    const fig = $('out').children[p], src = fig && fig.querySelector('canvas');
+    if (!src) return;
+    zoomP = p;
+    const cv = $('zoomCv');
+    cv.width = src.width; cv.height = src.height;
+    const c = cv.getContext('2d');
+    c.fillStyle = st.bg; c.fillRect(0, 0, cv.width, cv.height); c.drawImage(src, 0, 0);
+    $('zoomTitle').textContent = `${p + 1}장 / ${$('out').children.length}장`;
+    $('zoom').querySelector('[data-zoom="prev"]').disabled = p === 0;
+    $('zoom').querySelector('[data-zoom="next"]').disabled = p >= $('out').children.length - 1;
+    $('zoom').hidden = false; syncScrim();
+    $('zoom').querySelector('[data-zoom="close"]').focus();
+  }
+  function closeZoom() { if ($('zoom').hidden) return; $('zoom').hidden = true; syncScrim(); }
+  $('zoom').addEventListener('click', e => {
+    const b = e.target.closest('[data-zoom]');
+    if (b) { const z = b.dataset.zoom; if (z === 'close') closeZoom(); else openZoom(zoomP + (z === 'next' ? 1 : -1)); return; }
+    if (e.target !== $('zoomCv')) return;
+    // 다시 그린 장이면 누른 자리의 음을 고르고, 아니면 닫는다
+    if (st.plan && st.plan.engraved) {
+      const r = $('zoomCv').getBoundingClientRect(), x = (e.clientX - r.left) / r.width * OUT_W, y = (e.clientY - r.top) / r.height * OUT_H;
+      let best = null, bd = Infinity;
+      for (const q of SheetEngrave.spots(st.score, st.plan, zoomP)) { const d = Math.hypot((q.x - x) / q.sp, (q.y - y) / q.sp); if (d < bd) { bd = d; best = q; } }
+      if (best && bd <= 2) { closeZoom(); choose(best.id, true); return; }
+    }
+    closeZoom();
+  });
+  $('scrim').addEventListener('click', () => { if (!$('zoom').hidden) closeZoom(); else { st.nsel = null; paintNotes(); } });
+  addEventListener('resize', () => { if (!$('lens').hidden) showLens(); });
+
+  /* ---------- 두 음 잇기: 창 밖에서 Shift를 누른 채 두 음을 차례로 누른다 ---------- */
+  function clearPick2() { st.multi = []; $('linkBar').hidden = true; for (const o of $('notes').children) o.classList.remove('pick2'); }
+  function pick2(q) {
+    st.multi = st.multi.length === 1 && st.multi[0] !== q.id ? [st.multi[0], q.id] : [q.id];
+    for (const o of $('notes').children) o.classList.toggle('pick2', st.multi.includes(o.dataset.id));
+    tone(q);
+    if (st.multi.length === 2) showLink(); else { $('linkBar').hidden = true; say('이을 끝 음을 Shift를 누른 채 누르세요.'); }
+  }
+  function linkRange() {
+    const A = headOf(st.multi[0]), B = headOf(st.multi[1]);
+    if (!A || !B) return null;
+    const L = evOrder();
+    let i = L.findIndex(p => p.ev === A.ev), j = L.findIndex(p => p.ev === B.ev);
+    if (i < 0 || j < 0 || i === j) return null;
+    if (i > j) [i, j] = [j, i];
+    return { L, i, j, a: L[i], b: L[j] };
+  }
+  function showLink() {
+    const R = linkRange(), bar = $('linkBar');
+    if (!R) { bar.hidden = true; return; }
+    const { L, i, j, a, b } = R, adj = j === i + 1, same = !a.rest && !b.rest && a.s === b.s;
+    bar.querySelector('[data-link="tie"]').disabled = !(adj && same);
+    bar.querySelector('[data-link="slur"]').disabled = a.rest || b.rest || (adj && same);
+    bar.querySelector('[data-link="off"]').disabled = !L.slice(i, j).some(p => p.tie);
+    bar.querySelector('.fb-title').textContent = `${j - i + 1}음 · ${pitchName(a)} → ${pitchName(b)}`;
+    bar.hidden = false;
+    const el = $('notes').querySelector(`[data-id="${st.multi[1]}"]`), r = el ? el.getBoundingClientRect() : { left: innerWidth / 2, bottom: innerHeight / 2, top: innerHeight / 2 };
+    bar.style.left = Math.max(8, Math.min(innerWidth - bar.offsetWidth - 8, r.left - bar.offsetWidth / 2)) + 'px';
+    bar.style.top = (r.bottom + 14 + bar.offsetHeight < innerHeight - 8 ? r.bottom + 14 : Math.max(8, r.top - bar.offsetHeight - 14)) + 'px';
+  }
+  $('linkBar').addEventListener('click', e => {
+    const b = e.target.closest('[data-link]'), R = linkRange();
+    if (!b) return;
+    if (b.dataset.link === 'close' || !R) { clearPick2(); return; }
+    const { L, i, j } = R, range = L.slice(i, j);
+    if (b.dataset.link === 'tie') { bulk([L[i].ev], E => { E.tie = true; }); say('붙임줄로 이었습니다.'); }
+    else if (b.dataset.link === 'slur') { bulk(range.filter(p => !p.rest).map(p => p.ev), E => { E.tie = true; }); say(`${j - i + 1}음을 이음줄로 묶었습니다.`); }
+    else { bulk(range.map(p => p.ev), E => { E.tie = false; }); say('이은 줄을 풀었습니다.'); }
+    clearPick2(); paintNotes();
+  });
+
+  /* ---------- 넣기: 원본의 빈 곳을 오른쪽 클릭(손가락은 길게 누르기)하면 그 자리에 음표·쉼표를 넣는 메뉴가 뜬다 ---------- */
+  function openIns(cx, cy) {
+    if (!dotsOn()) return;
+    const sr = $('stage').getBoundingClientRect(), { W, H } = st.model, x = (cx - sr.left) / sr.width * W, y = (cy - sr.top) / sr.height * H;
+    const hs = heads().filter(h => !h.del);
+    // 누른 자리에서 오선 가운데가 가장 가까운 단
+    let near = null, bd = Infinity;
+    for (const h of hs) { const d = Math.abs(h.top + 2 * h.sp - y); if (d < bd) { bd = d; near = h; } }
+    if (!near || bd > 6 * near.sp) { say('오선 가까이를 오른쪽 클릭하세요.'); return; }
+    const row = [], seen = new Set();
+    for (const h of hs) if (h.top === near.top && !seen.has(h.ev)) { seen.add(h.ev); row.push(h); }
+    row.sort((a, b) => a.x - b.x);
+    let k = -1;
+    row.forEach((h, i) => { if (h.x < x) k = i; });
+    const at = k >= 0 ? row[k] : row[0], after = k >= 0, ref = row.find(h => !h.rest);
+    const s = ref ? ref.s + Math.round((ref.y - y) / (ref.sp / 2)) : null;
+    st.ins = { at: at.ev, after, s };
+    // 넣을 자리 표시(원본 위)
+    for (const o of document.querySelectorAll('.ins-caret')) o.remove();
+    const nb = row[after ? k + 1 : 0], cxo = after ? (nb ? (at.x + nb.x) / 2 : at.x + 1.6 * at.sp) : at.x - 1.6 * at.sp;
+    const caret = document.createElement('i');
+    caret.className = 'ins-caret';
+    caret.style.cssText = `left:${pct(cxo, W)};top:${pct(near.top - 1.5 * near.sp, H)};height:${pct(7 * near.sp, H)}`;
+    $('notes').append(caret);
+    const menu = $('insMenu');
+    menu.querySelector('.fb-title').textContent = '여기에 넣기' + (s != null ? ` · 음표는 ${pitchName({ rest: false, s, alt: st.score.kalt[mod7(s)] })}` : '');
+    menu.hidden = false;
+    menu.style.left = Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, cx + 6)) + 'px';
+    menu.style.top = Math.max(8, Math.min(innerHeight - menu.offsetHeight - 8, cy + 6)) + 'px';
+    menu.querySelector('button').focus();
+  }
+  function closeIns() { $('insMenu').hidden = true; for (const o of document.querySelectorAll('.ins-caret')) o.remove(); }
+  $('stage').addEventListener('contextmenu', e => { if (!dotsOn()) return; e.preventDefault(); clearPick2(); openIns(e.clientX, e.clientY); });
+  // 손가락: 빈 곳을 길게 누르기
+  let press = null;
+  $('marks').addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'touch' || !dotsOn()) return;
+    const x = e.clientX, y = e.clientY;
+    press = { x, y, t: setTimeout(() => { press = null; openIns(x, y); }, 550) };
+  });
+  const unpress = e => { if (press && (!e || e.type !== 'pointermove' || Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10)) { clearTimeout(press.t); press = null; } };
+  for (const ev of ['pointerup', 'pointercancel', 'pointermove']) $('marks').addEventListener(ev, unpress);
+  $('insMenu').addEventListener('click', e => {
+    const b = e.target.closest('[data-ins]');
+    if (!b || !st.ins) return;
+    const { at, after, s } = st.ins;
+    closeIns();
+    insertAt(at, after, b.dataset.ins === 'r', +b.dataset.d, s);
+  });
+  addEventListener('pointerdown', e => {
+    if (!$('insMenu').hidden && !e.target.closest('#insMenu')) closeIns();
+    if (!$('linkBar').hidden && !e.target.closest('#linkBar, .m-nt')) clearPick2();
+  }, true);
+  // Esc: 넣기 메뉴 → 잇기 막대 → 크게 보기 차례로 닫는다(고치는 창은 아래 자판 처리에서 닫는다)
+  addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if (!$('insMenu').hidden) closeIns();
+    else if (!$('linkBar').hidden) clearPick2();
+    else if (!$('zoom').hidden) closeZoom();
+    else return;
+    e.stopImmediatePropagation();
+  }, true);
   // 점 끌기: 원본 위 점이나 창 안의 고른 음을 위아래로 끌면 반 칸마다 한 음씩
   let nd = null;
   function grab(e, q, el, unit) {
@@ -568,8 +676,11 @@
     return best;
   };
   $('notes').addEventListener('pointerdown', e => {
+    // 오른쪽 버튼은 넣기 메뉴(contextmenu)에 맡긴다
+    if (e.button !== 0) return;
     const el = e.target.closest('.m-nt') && nearDot(e.clientX, e.clientY), q = el && headOf(el.dataset.id);
     if (!q) return;
+    if (e.shiftKey) { e.preventDefault(); if (st.nsel) { st.nsel = null; paintNotes(); } pick2(q); return; }
     if (st.nsel !== q.id) choose(q.id);
     // 화면 화소당 원본 좌표 → 한 음(반 칸)이 몇 화소인지
     grab(e, q, el, q.sp / 2 / (st.model.H / $('page').clientHeight));
@@ -676,7 +787,7 @@
     const q = heads().find(h => h.n === next && !h.del);
     if (q) choose(q.id, true);
   };
-  const DUR_KEY = { Digit1: 4, Digit2: 2, Digit4: 1, Digit8: 0.5, Digit6: 0.25, Numpad1: 4, Numpad2: 2, Numpad4: 1, Numpad8: 0.5, Numpad6: 0.25 };
+  const DUR_KEY = { Digit1: 4, Digit2: 2, Digit4: 1, Digit8: 0.5, Digit6: 0.25, Digit3: 0.125, Numpad1: 4, Numpad2: 2, Numpad4: 1, Numpad8: 0.5, Numpad6: 0.25, Numpad3: 0.125 };
   addEventListener('keydown', e => {
     if (!dotsOn() || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable || (e.target.closest && e.target.closest('.grip, .pop'))) return;
     if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') { e.preventDefault(); undoEdit(); return; }
@@ -690,11 +801,8 @@
     else if (DUR_KEY[e.code] && !e.shiftKey) ops.dur(q, DUR_KEY[e.code]);
     else if (e.code === 'Period' || e.code === 'NumpadDecimal') ops.dot(q);
     else if (e.code === 'KeyT') ops.tie(q);
-    else if (e.code === 'KeyS') ops.slur(q);
-    else if (e.code === 'KeyN') ops[e.shiftKey ? 'insBefore' : 'insAfter'](q);
-    else if (e.code === 'KeyR') ops[e.shiftKey ? 'insRest' : 'rest'](q);
+    else if (e.code === 'KeyR' && !e.shiftKey) ops.rest(q);
     else if (e.code === 'Delete' || e.code === 'Backspace') { e.preventDefault(); ops.del(q); }
-    else if (e.code === 'Escape' && st.slurFrom) { st.slurFrom = null; showLens(); say('이음줄 잇기를 그만두었습니다.'); }
     else if (e.code === 'Escape') { st.nsel = null; paintNotes(); }
   });
   /* ---------- 줄 고르기 ---------- */
