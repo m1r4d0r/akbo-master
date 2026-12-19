@@ -2327,6 +2327,8 @@
             type = dxTB >= 0.16 ? 'natural' : 'sharp';
           }
           if (!type) continue;
+          // 머리가 큰 그림(작은 악보를 키운 것)에서는 올린 기둥 끝에서 내려오는 8분음표 꼬리가 흐린 임시표처럼 보인다
+          if (HK > 1.25 && S.stems.some(s2 => s2.dir > 0 && s2.flags === 1 && !s2.beamed && s2.heads.length === 1 && x0 - s2.v.xb >= -0.2 * SP && x0 - s2.v.xb <= 0.7 * SP && y0 >= s2.v.y0 - 0.3 * SP && y0 <= s2.v.y0 + 2.0 * SP && y1 < s2.heads[0].y + 0.8 * SP)) continue;
           S.accs.push({ type, st, x: (x0 + x1) / 2, x0, x1, y0, y1, y: ay, pos: st.stepAt(ay), soft: true });
         }
       }
