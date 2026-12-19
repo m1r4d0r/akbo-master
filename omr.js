@@ -1269,8 +1269,26 @@
       if (up.length && !down.length) dir = 1;
       else if (down.length && !up.length) dir = -1;
       else if (up.length && down.length) {
-        const du = Math.min(...up.map(c => Math.abs(c.b.y - v.y1))), dd = Math.min(...down.map(c => Math.abs(c.b.y - v.y0)));
-        dir = du <= dd ? 1 : -1;
+        // 기둥 끝과 옆 기둥 끝 사이에 가로로 이어진 굵은 잉크(빔의 시작)는 머리처럼 보여도 머리가 아니다
+        const beamy = (b, top) => vlines.some(v2 => {
+          if (v2 === v || v2.st !== v.st || v2.kind !== 'thin' || (b.x - v.x) * (v2.x - b.x) <= 0 || Math.abs(v2.x - v.x) > 4 * SP) return false;
+          if (Math.abs((top ? v2.y0 : v2.y1) - b.y) > END_TOL) return false;
+          const xa = Math.round(Math.min(v.x, v2.x)), xb = Math.round(Math.max(v.x, v2.x));
+          let ink = 0;
+          for (let x = xa; x <= xb; x++) {
+            let any = false;
+            for (let dy = -3; dy <= 3 && !any; dy++) { const y = Math.round(b.y + dy); if (y >= 0 && y < H && bin[y * W + x]) any = true; }
+            if (any) ink++;
+          }
+          return ink >= 0.9 * (xb - xa + 1);
+        });
+        const realUp = up.some(c => !beamy(c.b, false)), realDn = down.some(c => !beamy(c.b, true));
+        if (realUp && !realDn) dir = 1;
+        else if (realDn && !realUp) dir = -1;
+        else {
+          const du = Math.min(...up.map(c => Math.abs(c.b.y - v.y1))), dd = Math.min(...down.map(c => Math.abs(c.b.y - v.y0)));
+          dir = du <= dd ? 1 : -1;
+        }
       }
       if (!dir) return null;
       const prim = (dir > 0 ? up : down).map(c => c.b);
@@ -3145,10 +3163,13 @@
       if (bar.events.length === 1 && bar.events[0].type === 'rest' && bar.events[0].kind === 'whole') { bar.events[0].d = bar.L; bar.sum = bar.L; }
     }
 
-    /* --- 옆 음표와 잉크가 붙어 한 덩어리가 된 8분쉼표: 8분 하나만큼 모자란 마디에서 음표 사이 빈틈의 쉼표 모양 잉크를 찾는다 --- */
-    for (const part of parts) for (const bar of part.bars) {
-      if (!bar.events.length || Math.abs(bar.L - bar.sum - 0.5) > 1e-6 || !bar.staff || !bar.staff.S) continue;
-      if (bar.events.some(e => e.shared)) continue;
+    /* --- 옆 음표·마디줄과 잉크가 붙어 한 덩어리가 된 쉼표(또는 임시표로 잘못 본 쉼표) ---
+     * 8분 하나(또는 4분 하나)만큼 모자란 마디에서, 음표 사이와 마디 앞뒤의 빈틈에 쉼표 모양 잉크가 하나만 있으면 그 쉼표를 넣는다 */
+    for (const part of parts) part.bars.forEach((bar, bi) => {
+      const need = bar.L - bar.sum;
+      const kind = Math.abs(need - 0.5) < 1e-6 ? 'rest8' : Math.abs(need - 1) < 1e-6 ? 'rest4' : null;
+      if (!kind || !bar.events.length || !bar.staff || !bar.staff.S || bar.x0 == null || bar.x1 == null) return;
+      if (bar.events.some(e => e.shared)) return;
       const st = bar.staff.S.st, dk = A.darkAt;
       const evs = bar.events.slice().sort((a, b) => a.x - b.x);
       const rightOf = e => {
@@ -3167,32 +3188,52 @@
       };
       const onLine = y => st.lines.some(ly => Math.abs(y - ly) <= st.t / 2 + 1);
       const ya = Math.round(st.top + 0.5 * SP), yb = Math.round(st.bottom - 0.5 * SP);
+      const colInk = x => { let c = 0; for (let y = ya; y <= yb; y++) if (!onLine(y) && dk(x, y) > 0.5) c++; return c; };
+      // 빈틈 목록: 음표 사이, 마디 끝(마디줄 앞), 마디 앞(앞 마디가 같은 단에 있을 때만: 단 첫머리는 못 읽은 조표가 남아 있을 수 있다)
+      const gaps = [];
+      for (let i = 0; i + 1 < evs.length; i++) gaps.push([Math.ceil(rightOf(evs[i])) + 1, Math.floor(leftOf(evs[i + 1])) - 1, 0]);
+      gaps.push([Math.ceil(rightOf(evs[evs.length - 1])) + 1, Math.round(bar.x1) - 2, 1]);
+      const pb = part.bars[bi - 1];
+      if (pb && pb.staff === bar.staff) gaps.push([Math.round(bar.x0) + 3, Math.floor(leftOf(evs[0])) - 1, -1]);
       const found = [];
-      for (let i = 0; i + 1 < evs.length; i++) {
-        const xa = Math.ceil(rightOf(evs[i])) + 1, xb = Math.floor(leftOf(evs[i + 1])) - 1;
+      for (let [xa, xb, end] of gaps) {
+        // 마디줄에 붙은 잉크(마디줄 자국, 붙은 쉼표의 끝)는 빈 열이 나올 때까지 떼어 낸다
+        if (end > 0) { let x = xb; while (x > xa && xb - x < SP && colInk(x) > 0) x--; if (colInk(x) === 0) xb = x; }
+        if (end < 0) { let x = xa; while (x < xb && x - xa < SP && colInk(x) > 0) x++; if (colInk(x) === 0) xa = x; }
         if (xb - xa + 1 < 0.6 * SP) continue;
-        let n = 0, x0 = Infinity, x1 = -1, y0 = Infinity, y1 = -1, maxRun = 0;
+        // 빈 열로 갈라지는 잉크 묶음마다 따로 잰다(점음표의 점, 붙임줄 끝 같은 작은 부스러기와 쉼표를 섞지 않는다)
+        let cl = null;
+        const close = () => {
+          if (!cl) return;
+          const c = cl; cl = null;
+          // 마디줄 바로 앞에는 임시표가 올 수 없으므로, 거기서는 4분쉼표의 긴 등줄기를 받아 준다
+          if (c.maxRun > (kind === 'rest4' && end > 0 ? 2.0 : 1.2) * SP) return;
+          const w = c.x1 - c.x0 + 1, h = c.y1 - c.y0 + 1;
+          if (kind === 'rest8' && (c.n < 0.3 * SP * SP || w < 0.4 * SP || w > Math.max(1.6 * SP, 1.35 * HP) || h < 1.2 * SP || h > 2.4 * SP)) return;
+          if (kind === 'rest4' && (c.n < 0.5 * SP * SP || w < 0.6 * SP || w > Math.max(1.8 * SP, 1.5 * HP) || h < 2.2 * SP)) return;
+          found.push({ x: (c.x0 + c.x1) / 2, x0: c.x0, x1: c.x1, y: (c.y0 + c.y1) / 2 });
+        };
         for (let x = xa; x <= xb; x++) {
-          let run = 0;
+          let run = 0, maxRun = 0, n = 0, y0 = Infinity, y1 = -1;
           // 세로 획의 길이(임시표·기둥 가려내기)는 오선 줄 자리를 건너뛰고 잰다: 줄이 굵은 작은 그림에서는 쉼표의 비스듬한 획도 줄과 이어져 길어 보인다
           for (let y = Math.round(st.top - 0.3 * SP); y <= Math.round(st.bottom + 0.3 * SP); y++) {
             if (onLine(y)) continue;
             const d = dk(x, y) > 0.5;
             run = d ? run + 1 : 0; if (run > maxRun) maxRun = run;
-            if (d && y >= ya && y <= yb) { n++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+            if (d && y >= ya && y <= yb) { n++; if (y < y0) y0 = y; if (y > y1) y1 = y; }
           }
+          if (!n) { close(); continue; }
+          if (!cl) cl = { x0: x, x1: x, y0, y1, n: 0, maxRun: 0 };
+          cl.x1 = x; cl.n += n; cl.y0 = Math.min(cl.y0, y0); cl.y1 = Math.max(cl.y1, y1); cl.maxRun = Math.max(cl.maxRun, maxRun);
         }
-        if (n < 0.3 * SP * SP || maxRun > 1.2 * SP) continue;
-        const w = x1 - x0 + 1, h = y1 - y0 + 1;
-        if (w < 0.4 * SP || w > 1.6 * SP || h < 1.2 * SP || h > 2.4 * SP) continue;
-        found.push({ i, x: (x0 + x1) / 2, x0, x1, y: (y0 + y1) / 2 });
+        close();
       }
-      if (found.length !== 1) continue;
+      if (found.length !== 1) return;
       const f = found[0];
-      bar.events.push({ type: 'rest', x: f.x, x0: f.x0, x1: f.x1, y: f.y, kind: 'rest8', far: false, base: 0.5, dots: 0, d: 0.5, glued: true });
+      bar.events.push({ type: 'rest', x: f.x, x0: f.x0, x1: f.x1, y: f.y, kind, far: false, base: need, dots: 0, d: need, glued: true });
       bar.events.sort((a, b) => a.x - b.x);
       bar.sum = bar.events.reduce((a, e) => a + e.d, 0);
-    }
+    });
 
     /* --- 리듬 검산: 박자에 안 맞는 마디는 가장 의심스러운 곳을 고쳐 맞춘다 --- */
     const fixes = [];
