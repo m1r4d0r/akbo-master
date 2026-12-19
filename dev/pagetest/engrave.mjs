@@ -21,11 +21,11 @@ await page.waitForFunction(() => document.getElementById('lyricIn').value.length
 await page.waitForTimeout(500); clearInterval(watch);
 console.log('  키움', await page.evaluate(() => { const c = document.getElementById('page'); return c.width + 'x' + c.height; }));
 const t0 = Date.now();
-if (process.env.MODE !== 'cut') await page.click('#tgSetup'); await page.click('#tgEngrave'); await page.keyboard.press('Escape');
+// 다시 그리기가 기본이다(음을 거의 못 읽은 악보만 원본을 오려 붙인다)
 await page.waitForFunction(() => document.querySelector('#out .slide') && !document.getElementById('save').disabled, null, { timeout: 30000 });
 await page.waitForTimeout(1500);
 // KEY=3처럼 주면 조표 고르기 칸에서 그 조표를 고른다(작은 악보에서 조표를 못 읽은 경우 시험)
-if (process.env.KEY != null && process.env.MODE !== 'cut') {
+if (process.env.KEY != null) {
   if (await page.isHidden('#keyChip')) errs.push('조표 칩이 보이지 않음');
   await page.click('#keyChip');
   await page.click(`#keyGrid button[data-f="${process.env.KEY}"]`);

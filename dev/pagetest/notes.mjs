@@ -14,10 +14,10 @@ await page.setInputFiles('#pick', img);
 await page.waitForFunction(() => document.getElementById('lyricIn').value.length > 0, null, { timeout: 150000 });
 await page.waitForTimeout(500);
 const dots0 = await page.locator('.m-nt').count();
-await page.click('#tgSetup'); await page.click('#tgEngrave'); await page.keyboard.press('Escape'); await page.waitForTimeout(1500);
+await page.waitForTimeout(1500);
 const dots = await page.locator('.m-nt').count();
-// 한 화면 작업대: 엔진이 읽은 음은 '다시 그리기'와 상관없이 원본 위에 점으로 보인다
-console.log('점', dots0 > 0 && dots === dots0 ? '통과' : '실패', `오려 붙일 때 ${dots0}, 다시 그릴 때 ${dots}개, 빨강 ${await page.locator('.m-nt.bad').count()}`);
+// 한 화면 작업대: 악보를 열면 읽은 음이 원본 위에 점으로 보이고, 장은 다시 그린 악보다
+console.log('점', dots0 > 0 && dots === dots0 && (await page.evaluate(() => !!document.querySelector('#out .slide'))) ? '통과' : '실패', `점 ${dots}개, 빨강 ${await page.locator('.m-nt.bad').count()}`);
 // 장 그림의 잉크 지문
 const sig = () => page.evaluate(() => { let h = 0; for (const c of document.querySelectorAll('#out .slide canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 97) h = (h * 31 + d[i]) >>> 0; } return h; });
 const settle = () => page.waitForFunction(() => !document.getElementById('save').disabled, null, { timeout: 30000 }).then(() => page.waitForTimeout(1200));
@@ -88,7 +88,7 @@ console.log('→ 키', (await page.getAttribute('.m-nt.on', 'data-id')) !== befo
 }
 await page.keyboard.press('Escape'); await page.waitForTimeout(200);
 console.log('Esc', !(await page.locator('#lens').isVisible()) ? '통과' : '실패');
-await page.click('#tgSetup'); await page.click('#tgEngrave'); await page.keyboard.press('Escape'); await page.waitForTimeout(1200);
+await page.waitForTimeout(300);
 const dotsCut = await page.locator('.m-nt').count();
 await page.click('#tgDots'); await page.waitForTimeout(300);
 const dotsOff = await page.locator('.m-nt').count();

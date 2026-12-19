@@ -9,13 +9,14 @@
   // pins: 사람이 잡아 준 구간(줄 이름표 → { from, to }), sel: 고른 줄의 이름표, pick: 구간을 잡는 중에 먼저 누른 글자 자리,
   // cap: 쪽이 많아 뒤쪽을 읽지 않았을 때 그 알림,
   // staff: 오선 크기(1이 가장 큰 것, 가사 글자의 크기는 따라 줄지 않는다), shift: 줄 전체를 위아래로 옮긴 만큼(1080 높이에서의 화소, 아래가 +)
-  const st = { reading: null, model: null, lines: 2, lyric: 1.6, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '', engrave: false, R: null, score: null, edits: new Map(), hist: [], nsel: null, keys: [], keyFix: null, keySeen: false, dots: true };
+  const st = { reading: null, model: null, lines: 2, lyric: 1.6, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '', R: null, score: null, edits: new Map(), hist: [], nsel: null, keys: [], keyFix: null, keySeen: false, dots: true };
   const say = t => { $('msg').textContent = t || ''; };
   // 시험 도구가 들여다볼 수 있게(주소에 ?debug가 있을 때만)
   if (/[?&]debug\b/.test(location.search)) self.__akbo = st;
+  const FORCE_CUT = /[?&]cut\b/.test(location.search);
   const HINT = '가사 칸의 한 줄이 악보 한 줄, 빈 줄이 장을 바꾸는 자리입니다. 줄을 고르면 원본에 그 구간이 보입니다.';
   const hint = () => st.cap + HINT;
-  const HINT_SPAN = '양 끝을 끌거나, 원본에서 이 줄의 첫 글자와 끝 글자를 차례로 눌러 구간을 고칩니다.';
+  const HINT_SPAN = '원본에서 이 줄의 밑줄 양 끝 손잡이를 끌어 구간을 고칩니다.';
 
   /* ---------- 악보 열기 ---------- */
   // 고른 파일들을 연다. PDF이거나 그림이 여러 장이면 쪽들을 이어 붙인 긴 악보 한 장으로 연다
@@ -135,7 +136,8 @@
     // 읽는 동안 가사 칸에 직접 쓴 글이 있으면 그 글을 둔다
     if (!st.text.trim()) { const keep = sung(model); setText(SheetCut.draft(model, { lines: st.lines, lyric: st.lyric, staff: st.staff, keep, repeats: SheetCut.autoRepeats(model, keep), measure, trace: self.__akbo ? (st.trace = {}) : undefined })); }
     else replan();
-    if (!/찾지 못했|살펴보/.test($('msg').textContent)) say(hint());
+    // 원본을 오려 붙이게 된 까닭(음표를 다 읽지 못함)이나 다시 그린 결과, 살펴볼 줄 알림은 덮지 않는다
+    if (!(st.fallback && !FORCE_CUT) && !(st.plan && st.plan.engraved) && !/찾지 못했|살펴보/.test($('msg').textContent)) say(hint());
   }
   function setText(t) { st.text = t; $('lyricIn').value = t; replan(); }
 
@@ -167,7 +169,7 @@
       box.append(el);
       return el;
     };
-    // 줄마다 구간을 물들인다(같은 장의 줄은 같은 색). 고른 줄은 짙게, 양 끝에 손잡이
+    // 줄마다 구간: 색칠하지 않고 자리만 둔다(살펴볼 줄은 붉은 점선 밑줄). 고른 줄은 양 끝에 손잡이
     for (const r of pl.script) {
       if (!r.ok) continue;
       const on = r.key === st.sel;
@@ -180,6 +182,38 @@
         if (n === 0) put('m-hand', g.x0, y0, null, y1 - y0).dataset.side = 'L';
         if (n === r.span.length - 1) put('m-hand', g.x1, y0, null, y1 - y0).dataset.side = 'R';
       });
+    }
+    // 줄 나눔: 장에 실제로 들어간 음(다시 그린 장이면 그린 음, 오려 붙인 장이면 오린 구간)을 단마다 모아,
+    // 이웃한 두 줄 사이에 세로선을 하나 긋는다(붙어 있으면 그 사이, 벌어져 있으면 뒤 줄이 시작하는 자리).
+    // 장이 바뀌는 자리는 굵고 짙게, 같은 장 안에서 줄만 바뀌는 자리는 가늘게, 고른 줄의 양쪽 선은 검게.
+    // 단 끝에 어느 장에도 들지 않은 마디가 길게 남으면 앞 줄이 끝나는 자리에도 긋는다
+    const SP = st.model.SP;
+    const sysOf = top => { let k = 0, bd = Infinity; systems.forEach((s, i) => { const d = Math.abs(s.top - top); if (d < bd) { bd = d; k = i; } }); return k; };
+    const chunks = [];
+    const add = (sys, xa, xb, p, key) => {
+      const c = chunks.find(q => q.sys === sys && q.p === p && q.key === key);
+      if (c) { c.xa = Math.min(c.xa, xa); c.xb = Math.max(c.xb, xb); } else chunks.push({ sys, xa, xb, p, key });
+    };
+    if (pl.engraved && pl.pages) {
+      // 장의 i째 줄은 대본에서 그 장에 든 i째 줄이다(장으로 묶을 때 줄의 모양을 다듬어 새로 만드므로 차례로 맞춘다)
+      pl.pages.forEach((pg, p) => pg.lines.forEach((L, i) => {
+        const r = pl.script.filter(q => q.ok && q.slide === p)[i];
+        for (const B of L.bars) for (const q of B.ev) add(sysOf(B.b.top), q.e.x, q.e.x, p, r ? r.key : 'p' + p + '.' + i);
+      }));
+    } else {
+      for (const r of pl.script) if (r.ok) for (const g of r.span) add(g.sys, g.x0, g.x1, r.slide, r.key);
+    }
+    const sysBox = k => { const s = systems[k], rows = s.rows || []; return [Math.max(0, s.top - 1.6 * SP), rows.length ? rows[rows.length - 1][1] + 4 : s.bottom + 1.6 * SP]; };
+    const cut = (x, sys, kind, on) => { const [y0, y1] = sysBox(sys); put('m-cut ' + kind + (on ? ' on' : ''), x, y0, null, y1 - y0); };
+    for (let k = 0; k < systems.length; k++) {
+      const list = chunks.filter(c => c.sys === k).sort((a, b) => a.xa - b.xa);
+      if (!list.length) continue;
+      const last = list[list.length - 1];
+      if (systems[k].xR != null && systems[k].xR - last.xb > 12 * SP) cut(last.xb + 1.2 * SP, k, 'line', last.key === st.sel);
+      for (let i = 0; i + 1 < list.length; i++) {
+        const a = list[i], b = list[i + 1], kind = a.p !== b.p ? 'slide' : 'line';
+        cut(b.xa - a.xb <= 5 * SP ? (a.xb + b.xa) / 2 : b.xa - 1.2 * SP, k, kind, a.key === st.sel || b.key === st.sel);
+      }
     }
     // 구간을 잡는 중에 먼저 누른 글자
     if (st.pick) {
@@ -253,10 +287,12 @@
   const letGo = () => { drag = null; };
   $('marks').addEventListener('pointerup', letGo);
   $('marks').addEventListener('pointercancel', letGo);
-  // 원본 누르기: 고른 줄의 첫 글자와 끝 글자를 차례로 눌러 구간을 잡는다
+  // 원본 누르기: 악보에서 찾지 못한 줄을 고른 때만, 그 줄의 첫 글자와 끝 글자를 차례로 눌러 구간을 잡는다.
+  // (찾은 줄의 구간은 가사 칸의 줄 바꿈과 양 끝 손잡이로 고친다. 원본을 누르는 것은 음표를 고르는 데 쓴다)
   $('marks').addEventListener('click', e => {
     if (!st.model || !st.plan.script || e.target.closest('.m-hand')) return;
-    if (!st.sel) { say('가사 칸이나 장에서 줄을 먼저 고르세요.'); return; }
+    const r = chosen();
+    if (!r || (r.ok && !st.pick)) return;
     const z = slotAt(pointOf(e));
     if (!z) return;
     if (!st.pick) { st.pick = z; paintMarks(); say('이 줄의 끝 글자를 누르세요.'); return; }
@@ -494,7 +530,7 @@
   // 다시 그린 장 위에 고른 음의 고리를 둔다
   function markSlides() {
     for (const el of document.querySelectorAll('#out .e-sel')) el.remove();
-    if (!st.engrave || !st.plan || !st.plan.engraved || !st.nsel) return;
+    if (!st.plan || !st.plan.engraved || !st.nsel) return;
     st.list.forEach(p => {
       const q = SheetEngrave.spots(st.score, st.plan, p).find(z => z.id === st.nsel);
       if (!q) return;
@@ -506,7 +542,7 @@
   }
   // 다시 그린 장의 음을 누르면 그 음을 고른다
   $('out').addEventListener('click', e => {
-    if (!st.engrave || !st.plan || !st.plan.engraved || e.target.closest('button')) return;
+    if (!st.plan || !st.plan.engraved || e.target.closest('button')) return;
     const pic = e.target.closest('.pic');
     if (!pic) return;
     const p = [...$('out').children].indexOf(pic.parentNode), r = pic.getBoundingClientRect();
@@ -734,10 +770,13 @@
   function report() {
     if (st.plan.engraved) {
       const bad = st.plan.bad, total = st.score.bars.length;
-      // 박자가 맞는 마디가 70%가 안 되면 음표를 제대로 읽지 못한 악보다
-      if (!total || (total - bad.length) / total < 0.7) { say(`음표를 제대로 읽지 못한 악보입니다(마디 ${total}개 가운데 ${total - bad.length}개만 박자가 맞습니다). '다시 그리기'를 끄고 원본을 잘라 쓰세요.`); return; }
       const lost = st.plan.script ? st.plan.script.filter(r => !r.ok).map(r => r.row + 1) : [];
-      say(`음표로 다시 그렸습니다(시험). 마디 ${total}개 중 ${total - bad.length}개 박자 맞음.` + (bad.length ? ` 붉은 칸(${bad.join('·')}) 마디를 살펴보세요.` : '') + ' 원본의 점이나 장의 음을 누르면 고칠 수 있습니다.' + (lost.length ? ` 가사 ${lost.join('·')}번째 줄은 악보에서 찾지 못했습니다.` : ''));
+      say(`읽은 음표로 악보를 다시 그렸습니다. 마디 ${total}개 중 ${total - bad.length}개 박자 맞음.` + (bad.length ? ` 붉은 칸(${bad.join('·')}) 마디를 살펴보세요.` : '') + ' 원본의 점이나 장의 음을 누르면 고칠 수 있습니다.' + (lost.length ? ` 가사 ${lost.join('·')}번째 줄은 악보에서 찾지 못했습니다.` : ''));
+      return;
+    }
+    if (st.fallback && !FORCE_CUT) {
+      const total = st.score.bars.length, ok = total - st.score.bad.length;
+      say(`음표를 다 읽지 못해(마디 ${total}개 중 ${ok}개만 박자가 맞음) 장에는 원본 악보를 오려 붙였습니다. 악보 칸의 '고칠 곳'을 고쳐 박자가 맞는 마디가 70%를 넘으면 다시 그린 악보로 바뀝니다.`);
       return;
     }
     const sc = st.plan.script;
@@ -778,8 +817,12 @@
       } catch (e) { st.score = null; }
     }
     playDirty();
-    // 다시 그리기: 엔진이 읽은 음표로 악보를 새로 그린다. 가사는 악보에서 읽은 글자를 쓴다
-    if (st.engrave && st.score) {
+    // 장의 악보는 엔진이 읽은 음표로 새로 그린다(다시 그리기). 음표를 제대로 읽지 못한 악보(박자가 맞는 마디가 70%가 안 되는 것)만
+    // 원본을 오려 붙인다. 악보 칸에서 고쳐 박자가 맞아지면 저절로 다시 그린 악보로 바뀐다
+    const total = st.score ? st.score.bars.length : 0;
+    // 시험용: 주소에 ?cut이 있으면 늘 원본을 오려 붙인다(오려 붙이기 경로를 시험하는 데 쓴다)
+    st.fallback = !!st.score && (FORCE_CUT || !total || (total - st.score.bad.length) / total < 0.7);
+    if (st.score && !st.fallback) {
       const o = { lines: st.lines, staff: st.staff, lyric: st.lyric, face: LYRIC_FACE, measure, titled: !!st.title.trim(), shift: st.shift };
       // 가사 대본이 있으면 잘라 쓰기와 같은 방법으로 줄마다 원본의 구간을 찾고, 그 구간의 음표를 한 줄로 그려 대본 글자를 놓는다
       if (st.text.trim() && !st.reading) o.script = SheetCut.planScript(st.model, { text: st.text, lines: st.lines, lyric: st.lyric, staff: st.staff, chords: st.chords, measure, pins: st.pins });
@@ -1015,15 +1058,6 @@
   };
   const toggle = (id, key) => { $(id).onclick = () => { st[key] = !st[key]; $(id).setAttribute('aria-pressed', String(st[key])); replan(); }; };
   toggle('tgChords', 'chords'); toggle('tgEdge', 'edge');
-  // 장의 오선: 원본을 오려 붙이거나, 읽은 음표로 다시 그린다
-  const setEngrave = on => {
-    st.engrave = on;
-    $('tgEngrave').setAttribute('aria-pressed', String(on));
-    $('engCut').setAttribute('aria-pressed', String(!on));
-    replan();
-  };
-  $('tgEngrave').onclick = () => setEngrave(!st.engrave);
-  $('engCut').onclick = () => setEngrave(false);
   $('tgDots').onclick = () => { st.dots = !st.dots; $('tgDots').setAttribute('aria-pressed', String(st.dots)); if (!st.dots) st.nsel = null; paintNotes(); };
 
   /* ---------- 떠 있는 칸: 조표 고르기 · 내보내기 · 장 꾸미기 ---------- */

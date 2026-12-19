@@ -110,7 +110,6 @@ say('이음줄 풀기', s7.slurBtn === '이음줄', s7.info);
 await page.keyboard.press('Control+z'); await wait(500);
 
 // 6. 다시 그린 장에 넣은 음이 그려지고, 재생 길이에 들어간다
-await page.click('#tgSetup'); await page.click('#tgEngrave'); await page.keyboard.press('Escape');
 await page.waitForFunction(() => !document.getElementById('save').disabled, null, { timeout: 30000 }); await wait(1500);
 const drawn = await page.evaluate(() => { const st = self.__akbo, ids = new Set(); for (const p of st.list) for (const z of SheetEngrave.spots(st.score, st.plan, p)) ids.add(z.id); return [...st.edits.keys()].filter(k => k.startsWith('n')).map(k => [...ids].some(id => id.startsWith(k + ':'))); });
 say('다시 그린 장에 넣은 음', drawn.length >= 3 && drawn.filter(Boolean).length >= 2, JSON.stringify(drawn));
