@@ -1261,7 +1261,9 @@
       }
       const free = (b, dx) => { const o = dx > 0 ? b.ownerUp : b.ownerDn; return !o || o === v; };
       const joins = b => joinsDown(v, b.y);
-      const up = cand.filter(c => c.dx > 0 && Math.abs(c.b.y - v.y1) <= END_TOL && free(c.b, c.dx));
+      // 오선 전체에 걸친 세로선(마디줄처럼 보이는 기둥)은 머리 가운데를 지나 조금 더 내려와 있기도 하다
+      const tol = v.barlike ? 0.7 * HP : END_TOL;
+      const up = cand.filter(c => c.dx > 0 && Math.abs(c.b.y - v.y1) <= tol && free(c.b, c.dx));
       const down = cand.filter(c => c.dx < 0 && Math.abs(c.b.y - v.y0) <= END_TOL && free(c.b, c.dx) && joins(c.b));
       let dir = 0;
       if (up.length && !down.length) dir = 1;
@@ -1364,9 +1366,11 @@
           if (type) {
             const mid = inkIn(sym, W, H, a.xb + 1, Math.max(a.y0, mate.y0), mate.xa - 1, Math.min(a.y1, mate.y1));
             const gap = Math.max(1, mate.xa - a.xb - 1);
-            if (mid.n >= 0.25 * SP * gap) {
+            const yy = type === 'sharp' ? (a.y0 + a.y1 + mate.y0 + mate.y1) / 4 : (a.y0 + mate.y1) / 2;
+            // 오선에서 덧줄 셋 넘게 떨어진 자리의 임시표는 없다(그 세로획은 음표의 기둥이다)
+            if (mid.n >= 0.25 * SP * gap && a.st && Math.abs(a.st.stepAt(yy) - 4) <= 10) {
               a.inAcc = mate.inAcc = true;
-              const y = type === 'sharp' ? (a.y0 + a.y1 + mate.y0 + mate.y1) / 4 : (a.y0 + mate.y1) / 2;
+              const y = yy;
               accidentals.push({ type, st: a.st, x: (a.x + mate.x) / 2, x0: a.xa - 0.3 * SP, x1: mate.xb + 0.3 * SP, y0: Math.min(a.y0, mate.y0), y1: Math.max(a.y1, mate.y1), y, pos: a.st.stepAt(y) });
               continue;
             }
@@ -1379,7 +1383,7 @@
           const TL = inkIn(sym, W, H, a.xa - 0.65 * SP, a.y0 - 0.3 * SP, a.xa - 1, a.y1 - 1.45 * SP);
           a.corner = { BR: BR.n, TR: TR.n, BL: BL.n, TL: TL.n };
           if (BR.n >= 0.1 * SP * SP && BR.n <= 0.75 * SP * SP && TR.n <= 0.35 * BR.n && BL.n <= 0.5 * BR.n && BL.n <= 0.12 * SP * SP &&
-              (BR.x1 - BR.x0 + 1) >= 0.35 * SP && (BR.y1 - BR.y0 + 1) >= 0.5 * SP) {
+              (BR.x1 - BR.x0 + 1) >= 0.35 * SP && (BR.y1 - BR.y0 + 1) >= 0.5 * SP && a.st && Math.abs(a.st.stepAt(a.y1 - 0.78 * SP) - 4) <= 10) {
             a.inAcc = true;
             const y = a.y1 - 0.78 * SP;
             accidentals.push({ type: 'flat', st: a.st, x: a.x + 0.4 * SP, x0: a.xa - 1, x1: a.xb + 1.0 * SP, y0: a.y0, y1: a.y1 + 0.2 * SP, y, pos: a.st.stepAt(y) });
@@ -1445,7 +1449,9 @@
       const tip = s.dir > 0 ? s.v.y0 : s.v.y1, base = s.dir > 0 ? s.v.y1 : s.v.y0;
       const atBase = s.heads.filter(h => Math.abs(h.y - base) <= 0.8 * HP);
       if (!atBase.length) continue;
-      s.heads = s.heads.filter(h => !(Math.abs(h.y - tip) <= 0.8 * SP && atBase.every(b => Math.abs(b.y - h.y) > 2 * SP)));
+      const kept = s.heads.filter(h => !(Math.abs(h.y - tip) <= 0.8 * SP && atBase.every(b => Math.abs(b.y - h.y) > 2 * SP)));
+      // 머리를 뺐으면 꼬리·빔 수를 다시 센다(뺀 머리 자리를 머리 높이로 잡고 센 것이다)
+      if (kept.length !== s.heads.length) { s.heads = kept; s.flags = null; }
     }
     // 빈 머리의 고리 점수: 머리 크기의 타원 둘레 24곳에서 잰 짙기의 평균과 네 사분면 가운데 가장 옅은 쪽의 평균.
     // 진짜 빈 머리는 둘레가 고르게 짙다. 꼬리·쉼표·마디줄 사이에 생긴 틈은 한쪽이 트여 있다
@@ -1485,7 +1491,8 @@
         if (h.blob) h.blob.used = true;
         h.fill = headFill(h.x, h.y);
         // 찬 머리: 큰 덩어리이면서 속이 짙거나, 윤곽 가운데가 짙다. 빈 머리: 구멍이 있거나 속이 밝다.
-        const solidBlob = h.blob && h.blob.area >= 20 && h.fill >= 0.9;
+        // (머리가 작은 글꼴은 덩어리가 작다: 가운데가 아주 짙으면 넓이 10부터 찬 머리로 본다)
+        const solidBlob = h.blob && ((h.blob.area >= 20 && h.fill >= 0.9) || (h.blob.area >= 10 && h.fill >= 0.95 && !h.hole));
         h.filled = solidBlob || (!h.hole && (h.env ? h.envFill >= 0.9 : h.fill >= 0.9));
         // 구멍이 반쪽만 보이거나 없는 빈 머리는 윤곽의 가운데를 머리 자리로 삼는다
         if (!h.filled && h.env && (!h.hole || h.hole.h < 0.45 * HP)) { h.x = h.env.x; h.y = h.env.y; }
@@ -2658,6 +2665,15 @@
           fifths = +side.sort((a, b) => b[1] - a[1] || Math.abs(+b[0]) - Math.abs(+a[0]))[0][0];
         }
       }
+    }
+    // 곡의 조표보다 덜 읽은 단: 뭉개진 조표를 음표로 읽었을 수 있다. 음자리표 뒤 조표 폭(개수 × 1칸 + 0.3칸) 안의 사건은 지운다
+    if (fifths) for (const part of parts) for (const bar of part.bars) {
+      const S2 = bar.staff && bar.staff.S;
+      if (!S2 || Math.abs(S2.keyFifths || 0) >= Math.abs(fifths) || S2.clefRight == null) continue;
+      const kEnd = S2.clefRight + (0.3 + 1.0 * Math.abs(fifths)) * HP;
+      const before = bar.events.length;
+      bar.events = bar.events.filter(e => (e.x0 != null ? e.x0 : e.x) > kEnd);
+      if (bar.events.length !== before && !bar.events.length) bar.absent = bar.absent || false;
     }
     // 임시표로 조표 검산: 조표에 든 음에는 임시표를 붙이지 않는다.
     // 마디마다 음이름별 첫 음에 붙은 임시표를 세어, 3마디 이상 나오는 음이 거의(75%) 늘 같은 임시표를 달고 있으면
