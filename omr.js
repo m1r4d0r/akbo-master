@@ -2411,7 +2411,8 @@
       const events = [];
       // 오선을 벗어난 음에는 덧줄이 있다. 덧줄 없이 오선 밖에 떠 있는 것은 가사·코드 이름·셈여림 같은 글자다.
       const bin = A.P.bin;
-      const hasLedger = h => {
+      // loose: 빔·꼬리 달린 찬 머리(가사 글자일 리 없다)는 덧줄이 머리 한쪽에서만 보여도 된다(덧줄이 머리보다 조금만 긴 악보)
+      const hasLedger = (h, loose) => {
         const p = Math.round(h.pos);
         if (p > -2 && p < 10) return true;
         const yL = Math.round(p <= -2 ? st.bottom + SP : st.top - SP);
@@ -2430,14 +2431,15 @@
           return false;
         };
         const side = sgn => { for (let dx = 0.65 * HP; dx <= 1.15 * HP; dx++) if (thinAt(Math.round(h.x + sgn * dx))) return true; return false; };
-        return side(-1) && side(1);
+        return loose ? side(-1) || side(1) : side(-1) && side(1);
       };
       for (const s of S.stems) {
         // 마디줄 건너편의 머리는 이 기둥의 것이 아니다(마디줄 바로 뒤의 붙임줄 끝 같은 고리가 앞 마디 음의 기둥에 붙는 일이 있다)
         const across = h => S.barlines.some(b => (b.x - s.v.x) * (b.x - h.x) < 0 && Math.abs(b.x - h.x) < 3 * SP);
         // 덧줄 없는 머리뿐인 기둥은 가사 글자의 획이다: 가사 줄을 오리는 쪽(cut.js)에서도 음표로 치지 않게 표시해 둔다
-        if (!s.heads.some(hasLedger)) s.ghost = true;
-        const heads = s.heads.filter(h => hasLedger(h) && !across(h)).map(h => ({ pos: h.pos, step: Math.round(h.pos) + off, x: h.x, y: h.y, filled: h.filled, fill: h.fill, acc: null }));
+        const loose = s.flags > 0 && s.heads.some(h => h.filled);
+        if (!s.heads.some(h => hasLedger(h, loose))) s.ghost = true;
+        const heads = s.heads.filter(h => hasLedger(h, loose) && !across(h)).map(h => ({ pos: h.pos, step: Math.round(h.pos) + off, x: h.x, y: h.y, filled: h.filled, fill: h.fill, acc: null }));
         if (!heads.length) continue;
         const filled = heads.filter(h => h.filled).length * 2 >= heads.length;
         const x = heads.reduce((a, h) => a + h.x, 0) / heads.length;
