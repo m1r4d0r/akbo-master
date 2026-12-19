@@ -495,7 +495,31 @@
     const xEnd = L.x1;
     // 음표(흰 머리의 속은 지우므로 오선보다 먼저 그린다)
     const all = L.bars.flatMap(B => B.ev);
+    // 이음줄: 높이가 다른 음으로 이어지는 호가 잇달아 있으면(엔진은 이웃한 두 음씩 잇는다고 적는다) 첫 음에서 끝 음까지 한 호로 그린다
+    const slurs = [];
+    const nextDiff = k => { const a = all[k] && all[k].e, b = all[k + 1] && all[k + 1].e; return !!(a && b && a.tie && !a.rest && !b.rest && b.heads.length && !b.heads.some(h => a.heads.some(p => p.s === h.s))); };
+    for (let i = 0; i < all.length; i++) {
+      if (!nextDiff(i)) continue;
+      let j = i + 1;
+      while (nextDiff(j)) j++;
+      for (let k = i; k < j; k++) all[k].slurred = true;
+      slurs.push([i, j]); i = j - 1;
+    }
     all.forEach((q, i) => drawEvent(c, score, q, all, i, sp, Y, y0, xEnd));
+    for (const [i, j] of slurs) {
+      const a = all[i], b = all[j], up = stemUp(a.e, score.clef), side = up ? 1 : -1;
+      const pick = e => (up ? Math.min : Math.max)(...e.heads.map(h => h.s));
+      const ya = Y(pick(a.e)) + side * 0.75 * sp, yb = Y(pick(b.e)) + side * 0.75 * sp;
+      const x0 = a.hx + 0.2 * sp, x1 = Math.max(x0 + sp, b.hx + 0.2 * sp);
+      // 가운데 음들의 머리에 걸리지 않게 바깥쪽 끝을 잡는다
+      let ex = up ? Math.max(ya, yb) : Math.min(ya, yb);
+      for (let k = i + 1; k < j; k++) for (const h of all[k].e.heads) ex = up ? Math.max(ex, Y(h.s) + 0.9 * sp) : Math.min(ex, Y(h.s) - 0.9 * sp);
+      const h = Math.min(1.6, 0.3 + (x1 - x0) / sp * 0.05) * sp, cy = ex + side * h;
+      c.beginPath(); c.moveTo(x0, ya);
+      c.bezierCurveTo(x0 + (x1 - x0) * 0.2, cy, x1 - (x1 - x0) * 0.2, cy, x1, yb);
+      c.bezierCurveTo(x1 - (x1 - x0) * 0.2, cy - side * 0.22 * sp, x0 + (x1 - x0) * 0.2, cy - side * 0.22 * sp, x0, ya);
+      c.fill();
+    }
     // 빔
     const seen = new Set();
     for (const q of all) if (q.e.beam && !seen.has(q.e.beam)) { seen.add(q.e.beam); drawBeam(c, q.e.beam, all, sp, Y, top); }
@@ -638,7 +662,8 @@
       for (let k = 0; k < n; k++) drawFlag(c, sx, ye + (up ? 1 : -1) * k * 0.8 * sp, up, sp);
     }
     // 붙임줄: 다음 음까지(줄 끝이면 줄 끝까지)
-    if (e.tie) {
+    // 이음줄로 묶어 drawLine에서 한 호로 그린 음은 건너뛴다
+    if (e.tie && !q.slurred) {
       const nx = all[i + 1] ? all[i + 1].hx - 0.75 * sp : xEnd - 0.2 * sp, side = up ? 1 : -1;
       // 높이가 다른 다음 음까지 잇는 것은 이음줄: 끝을 다음 음의 머리 높이에 맞춰 비스듬히 그린다
       const nq = all[i + 1] && all[i + 1].e;
