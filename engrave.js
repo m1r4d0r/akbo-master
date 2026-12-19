@@ -67,7 +67,7 @@
         const raws = raw.heads || [];
         const heads = e.rest ? [] : (e.chord || [{ s: e.s, alt: e.alt }]).map((h, k) => { const r = raws.find(q => q.step === h.s) || raws[k] || {}; return { id: (bi + 1) + ':' + i + ':' + k, k, s: h.s, alt: h.alt || 0, s0: h.s, alt0: h.alt || 0, hx: r.x != null ? r.x : (raw.x || 0), hy: r.y, show: null }; });
         const del0 = heads.length > 0 && heads.every(h => h.hy != null && onText(h.hx, h.hy));
-        return { id: (bi + 1) + ':' + i, rest: !!e.rest, heads, d: e.d, d0: e.d, base: null, dots: 0, tie: !!e.tie, tie0: !!e.tie, del: del0, del0, tiedIn: !!raw.tiedIn, x: raw.x != null ? raw.x : 0, lyr: [], beam: null };
+        return { id: (bi + 1) + ':' + i, rest: !!e.rest, rest0: !!e.rest, heads, heads0: heads, d: e.d, d0: e.d, base: null, dots: 0, tie: !!e.tie, tie0: !!e.tie, del: del0, del0, tiedIn: !!raw.tiedIn, x: raw.x != null ? raw.x : 0, lyr: [], beam: null };
       });
       // 곡 중간에 박자가 바뀐 마디(timeSig)부터는 그 박자로 센다(L: 한 마디의 박 수)
       const bL = bar.L || L, meter = Math.abs(bL - L) < EPS ? R.meter : Number.isInteger(bL) && unit !== 8 ? [bL, 4] : [Math.round(bL * 2), 8];
@@ -177,14 +177,39 @@
     }
   }
 
-  // 사람이 고친 것(edits: 음 id → { del 지움, d 길이, tie 붙임줄, h: { 머리 번호: { s 높이, alt 올림·내림 } } })을 처음 읽은 것 위에 입힌다.
-  // 높이만 옮긴 머리는 조표대로의 음으로 본다(alt를 따로 주지 않았으면)
+  // 사람이 고친 것(edits: 음 id → { del 지움, d 길이, tie 붙임줄, rest 쉼표로·음표로, h: { 머리 번호: { s 높이, alt 올림·내림 } } })을 처음 읽은 것 위에 입힌다.
+  // 높이만 옮긴 머리는 조표대로의 음으로 본다(alt를 따로 주지 않았으면).
+  // 끼워 넣은 음은 { add: { at 옆 음의 id, after 뒤에 넣었는지, rest, d, s } }로 적고, 그 음의 id로 같은 방법으로 고친다.
+  // 끼워 넣은 음 옆에 또 넣을 수 있도록 적힌 차례대로 넣는다
+  const midStep = score => topStep(score.clef) - 4;
   function apply(score, edits) {
+    // 끼워 넣기: 늘 처음 짠 악보(build)에 입히므로 앞서 넣은 음은 없다고 보고 넣는다
+    for (const b of score.src) b.all = b.all.filter(e => !e.added);
+    if (edits) for (const [id, E] of edits) {
+      if (!E || !E.add) continue;
+      const A = E.add, b = score.src.find(sb => sb.all.some(e => e.id === A.at));
+      if (!b) continue;
+      const i = b.all.findIndex(e => e.id === A.at), at = b.all[i], nb = b.all[A.after ? i + 1 : i - 1];
+      const sp = (b.bottom - b.top) / 4;
+      const x = nb ? (at.x + nb.x) / 2 : at.x + (A.after ? 1.6 : -1.6) * sp;
+      const s = A.s != null ? A.s : midStep(score), alt = score.kalt[mod7(s)];
+      const heads0 = [{ id: id + ':0', k: 0, s, alt, s0: s, alt0: alt, hx: x, hy: null, show: null }];
+      const e = { id, rest: !!A.rest, rest0: !!A.rest, heads: heads0, heads0, d: A.d, d0: A.d, base: null, dots: 0, tie: false, tie0: false, del: false, del0: false, tiedIn: false, x, lyr: [], beam: null, added: true };
+      b.all.splice(A.after ? i + 1 : i, 0, e);
+    }
     for (const b of score.src) for (const e of b.all) {
       const E = (edits && edits.get(e.id)) || {};
       e.del = E.del != null ? E.del : e.del0;
       e.d = E.d != null ? E.d : e.d0;
       e.tie = E.tie != null ? E.tie : e.tie0;
+      // 쉼표로·음표로: 쉼표였던 것을 음표로 바꾸면 오선 가운데 줄의 음 하나로 시작한다
+      e.rest = E.rest != null ? E.rest : e.rest0;
+      if (e.rest) e.heads = [];
+      else {
+        if (!e.heads0.length) { const s = midStep(score), alt = score.kalt[mod7(s)]; e.heads0 = [{ id: e.id + ':0', k: 0, s, alt, s0: s, alt0: alt, hx: e.x, hy: null, show: null }]; }
+        e.heads = e.heads0;
+      }
+      if (e.rest) e.tie = false;
       for (const h of e.heads) {
         const H = E.h && E.h[h.k];
         if (!H) { h.s = h.s0; h.alt = h.alt0; continue; }
@@ -207,10 +232,10 @@
     derive(score);
   }
   // 고친 것이 처음 읽은 것과 달라졌는지
-  const edited = e => e.del !== e.del0 || e.d !== e.d0 || e.tie !== e.tie0 || e.heads.some(h => h.s !== h.s0 || h.alt !== h.alt0);
+  const edited = e => !!e.added || e.rest !== e.rest0 || e.del !== e.del0 || e.d !== e.d0 || e.tie !== e.tie0 || e.heads.some(h => h.s !== h.s0 || h.alt !== h.alt0);
 
   // 원본 위에 겹쳐 그릴 머리들(읽는 차례대로): { id, ev 음 id, x, y 원본 좌표, sp 그 오선의 간격, s 지금 높이, alt, d 길이, tie, rest,
-  // del 지운 음, ed 고친 음, ok 마디의 박자가 맞는지, n 마디 번호 }. 쉼표는 오선 가운데에 하나로 둔다
+  // del 지운 음, ed 고친 음, added 끼워 넣은 음, ok 마디의 박자가 맞는지, n 마디 번호 }. 쉼표는 오선 가운데에 하나로 둔다
   function heads(score) {
     const top = topStep(score.clef), out = [];
     for (const b of score.src) {
@@ -219,7 +244,7 @@
       for (const p of b.parts) for (const e of p.ev) partOf.set(e, p);
       for (const e of b.all) {
         const p = partOf.get(e) || b.parts[0] || b;
-        const base = { ev: e.id, sp, d: e.d, tie: e.tie, rest: e.rest, del: e.del, ed: edited(e), ok: p.ok, n: p.n, top: b.top };
+        const base = { ev: e.id, sp, d: e.d, tie: e.tie, rest: e.rest, del: e.del, ed: edited(e), ok: p.ok, n: p.n, top: b.top, added: !!e.added };
         if (e.rest) { out.push(Object.assign({ id: e.id + ':r', x: e.x, y: b.top + 2 * sp, s: null, alt: 0 }, base)); continue; }
         for (const h of e.heads) out.push(Object.assign({ id: h.id, k: h.k, x: h.hx, y: b.top + (top - h.s) / 2 * sp, s: h.s, s0: h.s0, alt: h.alt }, base));
       }

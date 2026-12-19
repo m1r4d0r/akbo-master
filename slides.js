@@ -71,7 +71,7 @@
     if (st.model) { st.title = ''; $('titleIn').value = ''; }
     const keep = st.model ? '' : st.text;
     stopPlay(true);
-    st.model = model; st.R = R; st.keyFix = null; st.keySeen = false; st.edits = new Map(); st.hist = []; st.nsel = null; st.keys = []; st.cap = cap; st.text = keep; st.pins = {}; st.moves = {}; st.sel = null; st.pick = null; $('lyricIn').value = keep;
+    st.model = model; st.R = R; st.keyFix = null; st.keySeen = false; st.slurFrom = null; st.edits = new Map(); st.hist = []; st.nsel = null; st.keys = []; st.cap = cap; st.text = keep; st.pins = {}; st.moves = {}; st.sel = null; st.pick = null; $('lyricIn').value = keep;
     drawPage();
     $('empty').hidden = true; $('stage').hidden = false;
     replan();
@@ -308,20 +308,79 @@
     if (E.h && !Object.keys(E.h).length) delete E.h;
     if (Object.keys(E).length) st.edits.set(q.ev, E); else st.edits.delete(q.ev);
     replan();
-    // 같은 음이 남아 있으면(지운 음도) 고른 채로 두고 소리를 낸다
-    const now = headOf(q.id);
+    // 같은 음이 남아 있으면(지운 음도) 고른 채로 두고 소리를 낸다. 쉼표로·음표로 바꾸면 머리의 id가 바뀌므로 같은 음 id로 찾는다
+    const now = headOf(q.id) || heads().find(p => p.ev === q.ev);
     if (now) { st.nsel = now.id; tone(now); }
     paintNotes();
   }
+  const keep = () => st.hist.push(JSON.stringify([...st.edits])) > 300 && st.hist.shift();
   const headEdit = (E, q) => { E.h = E.h || {}; return (E.h[q.k] = E.h[q.k] || {}); };
+  // 읽는 차례의 음(지운 음 빼고, 겹음은 첫 머리 하나로)
+  const evOrder = () => { const out = []; let last = null; for (const h of heads()) { if (h.del || h.ev === last) continue; out.push(h); last = h.ev; } return out; };
+  // 이음줄: 높이가 다른 다음 음으로 잇는 줄(붙임줄과 같은 표시를 쓰고, 다음 음의 높이가 다르면 이음줄로 그린다)
+  const slurNext = q => { if (!q || q.rest || !q.tie) return false; const L = evOrder(), i = L.findIndex(p => p.ev === q.ev), n = L[i + 1]; return !!(n && !n.rest && n.s !== q.s); };
+  // 끼워 넣기: 고른 음의 앞이나 뒤에 같은 길이의 음표(같은 높이)나 쉼표를 넣고 그 음을 고른다
+  let addSeq = 0;
+  function insert(q, after, rest) {
+    keep();
+    const id = 'n' + Date.now().toString(36) + (addSeq++);
+    const d = [4, 2, 1, 0.5, 0.25, 0.125].some(b => Math.abs(q.d - b) < 1e-6 || Math.abs(q.d - 1.5 * b) < 1e-6) ? q.d : 1;
+    st.edits.set(id, { add: { at: q.ev, after, rest, d, s: q.rest ? null : q.s } });
+    replan();
+    const now = heads().find(p => p.ev === id);
+    if (now) { st.nsel = now.id; tone(now); }
+    paintNotes();
+    say(`${rest ? '쉼표' : '음표'}를 ${after ? '뒤에' : '앞에'} 넣었습니다. 높이와 길이를 고르세요.`);
+  }
+  // 여러 음을 한 번에 고친다(되돌리기 한 번에 함께 돌아온다)
+  function bulk(ids, fn) {
+    keep();
+    for (const id of ids) {
+      const E = JSON.parse(JSON.stringify(st.edits.get(id) || {}));
+      fn(E);
+      if (Object.keys(E).length) st.edits.set(id, E); else st.edits.delete(id);
+    }
+    replan();
+  }
+  // 이음줄 잇기: 고른 음에서 '이음줄'을 누르고 끝 음을 누르면 그 사이 음들을 잇는다
+  function makeSlur(a, b, pick) {
+    const L = evOrder();
+    let i = L.findIndex(p => p.ev === a), j = L.findIndex(p => p.ev === b);
+    if (i < 0 || j < 0 || i === j) { paintNotes(); return; }
+    if (i > j) [i, j] = [j, i];
+    bulk(L.slice(i, j).filter(p => !p.rest).map(p => p.ev), E => { E.tie = true; });
+    st.nsel = (headOf(pick) || L[i]).id;
+    paintNotes();
+    say(`${j - i + 1}음을 이음줄로 묶었습니다. 그 첫 음에서 '이음줄'을 다시 누르면 풉니다.`);
+  }
   const ops = {
     pitch: (q, d) => edit(q, E => { if (q.rest) return; const H = headEdit(E, q); H.s = q.s + d; delete H.alt; }),
     acc: (q, d) => edit(q, E => { if (q.rest) return; const H = headEdit(E, q); H.s = q.s; H.alt = Math.max(-2, Math.min(2, q.alt + d)); }),
     dur: (q, base) => edit(q, E => { E.d = base; }),
     dot: q => edit(q, E => { const b = [4, 2, 1, 0.5, 0.25, 0.125].find(x => Math.abs(q.d - x) < 1e-6 || Math.abs(q.d - 1.5 * x) < 1e-6) || q.d; E.d = Math.abs(q.d - b) < 1e-6 ? b * 1.5 : b; }),
     tie: q => edit(q, E => { E.tie = !q.tie; }),
-    del: q => edit(q, E => { E.del = !q.del; }),
-    revert: q => { if (!st.edits.has(q.ev)) return; st.hist.push(JSON.stringify([...st.edits])); st.edits.delete(q.ev); replan(); const now = headOf(q.id); if (now) { st.nsel = now.id; tone(now); } paintNotes(); }
+    // 끼워 넣은 음은 지우면 없어진다(되돌리기로 살린다)
+    del: q => (q.added ? ops.revert(q) : edit(q, E => { E.del = !q.del; })),
+    rest: q => edit(q, E => { E.rest = !q.rest; }),
+    insBefore: q => insert(q, false, false),
+    insAfter: q => insert(q, true, false),
+    insRest: q => insert(q, true, true),
+    slur: q => {
+      if (q.rest) { say('쉼표에서는 이음줄을 시작할 수 없습니다.'); return; }
+      if (st.slurFrom) { st.slurFrom = null; showLens(); say('이음줄 잇기를 그만두었습니다.'); return; }
+      if (slurNext(q)) {
+        // 이어진 이음줄을 끝까지 푼다
+        const L = evOrder(), ids = [];
+        for (let i = L.findIndex(p => p.ev === q.ev); i >= 0 && i < L.length - 1 && L[i].tie && !L[i + 1].rest && L[i + 1].s !== L[i].s; i++) ids.push(L[i].ev);
+        bulk(ids, E => { E.tie = false; });
+        st.nsel = q.id; paintNotes();
+        say('이음줄을 풀었습니다.');
+        return;
+      }
+      st.slurFrom = q.ev; showLens();
+      say('이음줄을 끝낼 음을 누르세요(원본의 점이나 창 안). Esc로 그만둡니다.');
+    },
+    revert: q => { if (!st.edits.has(q.ev)) return; keep(); st.edits.delete(q.ev); replan(); const now = headOf(q.id) || heads().find(p => p.ev === q.ev); st.nsel = now ? now.id : null; if (now) tone(now); paintNotes(); }
   };
   function undoEdit() {
     if (!st.hist.length) return;
@@ -388,9 +447,16 @@
     c.setTransform(1, 0, 0, 1, 0, 0);
     lens.dataset.k = k; lens.dataset.x0 = x0; lens.dataset.y0 = y0;
     const bar = st.score.bars.find(b => b.n === q.n);
-    lens.querySelector('.lens-info').textContent = `${q.n}째 마디 · ${pitchName(q)} · ${durName(q.d)}${q.tie ? ' · 붙임줄' : ''}${q.del ? ' · 지운 음' : ''}${bar && !bar.ok ? ' · 박자가 맞지 않는 마디' : ''}`;
+    const slur = slurNext(q);
+    lens.querySelector('.lens-info').textContent = `${q.n}째 마디 · ${pitchName(q)} · ${durName(q.d)}${q.tie && !q.rest ? (slur ? ' · 이음줄' : ' · 붙임줄') : ''}${q.added ? ' · 넣은 음' : ''}${q.del ? ' · 지운 음' : ''}${bar && !bar.ok ? ' · 박자가 맞지 않는 마디' : ''}`;
     lens.querySelector('[data-op="del"]').textContent = q.del ? '살리기' : '지우기';
     lens.querySelector('[data-op="revert"]').disabled = !st.edits.has(q.ev);
+    lens.querySelector('[data-op="rest"]').textContent = q.rest ? '음표로' : '쉼표로';
+    const sb = lens.querySelector('[data-op="slur"]');
+    sb.setAttribute('aria-pressed', String(st.slurFrom === q.ev || slur));
+    sb.textContent = st.slurFrom === q.ev ? '끝 음 고르기…' : slur ? '이음줄 풀기' : '이음줄';
+    lens.querySelector('[data-op="tie"]').setAttribute('aria-pressed', String(q.tie && !q.rest && !slur));
+    for (const b of lens.querySelectorAll('[data-op="up"], [data-op="down"], [data-op="sharp"], [data-op="flat"], [data-op="tie"], [data-op="slur"]')) b.disabled = q.rest;
     for (const b of lens.querySelectorAll('[data-dur]')) b.setAttribute('aria-pressed', String(Math.abs(+b.dataset.dur - q.d) < 1e-6 || Math.abs(1.5 * +b.dataset.dur - q.d) < 1e-6));
     // 창의 자리: 그 음의 오선 아래(자리가 모자라면 위)
     const sx = stage.clientWidth / W, sy = stage.clientHeight / H;
@@ -409,6 +475,12 @@
     choose(all[j].id, true);
   }
   function choose(id, follow) {
+    // 이음줄을 잇는 중이면 누른 음이 끝 음이다
+    if (st.slurFrom) {
+      const a = st.slurFrom, b = headOf(id);
+      st.slurFrom = null;
+      if (b && b.ev !== a) { makeSlur(a, b.ev, id); return; }
+    }
     st.nsel = id;
     for (const o of $('notes').children) o.classList.toggle('on', o.dataset.id === id);
     showLens();
@@ -582,7 +654,11 @@
     else if (DUR_KEY[e.code] && !e.shiftKey) ops.dur(q, DUR_KEY[e.code]);
     else if (e.code === 'Period' || e.code === 'NumpadDecimal') ops.dot(q);
     else if (e.code === 'KeyT') ops.tie(q);
+    else if (e.code === 'KeyS') ops.slur(q);
+    else if (e.code === 'KeyN') ops[e.shiftKey ? 'insBefore' : 'insAfter'](q);
+    else if (e.code === 'KeyR') ops[e.shiftKey ? 'insRest' : 'rest'](q);
     else if (e.code === 'Delete' || e.code === 'Backspace') { e.preventDefault(); ops.del(q); }
+    else if (e.code === 'Escape' && st.slurFrom) { st.slurFrom = null; showLens(); say('이음줄 잇기를 그만두었습니다.'); }
     else if (e.code === 'Escape') { st.nsel = null; paintNotes(); }
   });
   /* ---------- 줄 고르기 ---------- */

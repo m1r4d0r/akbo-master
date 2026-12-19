@@ -259,6 +259,7 @@
 .lens-tools button:disabled { opacity: .45; cursor: default; }
 .lens-tools button[aria-pressed="true"] { background: var(--brand); border-color: var(--brand); color: #fff; }
 .lens-tools .sep { width: 6px; }
+.lens-tools .row-break { flex-basis: 100%; height: 2px; }
 .lens-keys { margin: 6px 2px 0; font-size: 11px; color: var(--muted, #6b7280); max-width: 320px; }
 /* 손가락으로 쓰는 화면: 자판 설명은 감추고 단추를 키운다 */
 @media (pointer: coarse) {
