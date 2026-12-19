@@ -407,7 +407,10 @@
       const sung = e => (ln.lyr.get(e) || []).some(Boolean);
       let k = 0;
       while (k < g.ev.length && !g.ev[k].rest && !sung(g.ev[k])) k++;
-      const held = k > 0 && k < g.ev.length && g.ev[k].rest && sysEnd;
+      // 가사 없는 음은 앞 글자를 늘여 부르는 음이다(나가오니— 의 시): 앞 줄의 끝 음 바로 다음 음이면(같은 단, 또는 앞 단 끝 → 이 단 처음) 앞 줄로 보낸다
+      const wa = where.get(last), wb = where.get(g.ev[0]);
+      const adjacent = !!(wa && wb && ((wa.sys === wb.sys && wb.i === wa.i + 1) || (sysEnd && wb.i === 0)));
+      const held = k > 0 && ln.frags.some(f => f.ev.some(sung)) && (adjacent || (k < g.ev.length && g.ev[k].rest && sysEnd));
       if (!last.tie && !held) return;
       const move = [];
       while (g.ev.length && !g.ev[0].rest && !sung(g.ev[0]) && (g.ev[0].tiedIn || held)) move.push(g.ev.shift());
@@ -637,6 +640,18 @@
     // 붙임줄: 다음 음까지(줄 끝이면 줄 끝까지)
     if (e.tie) {
       const nx = all[i + 1] ? all[i + 1].hx - 0.75 * sp : xEnd - 0.2 * sp, side = up ? 1 : -1;
+      // 높이가 다른 다음 음까지 잇는 것은 이음줄: 끝을 다음 음의 머리 높이에 맞춰 비스듬히 그린다
+      const nq = all[i + 1] && all[i + 1].e;
+      if (nq && !nq.rest && nq.heads.length && !nq.heads.some(h => ss.includes(h.s))) {
+        const sa = up ? Math.min(...ss) : Math.max(...ss), sb = up ? Math.min(...nq.heads.map(h => h.s)) : Math.max(...nq.heads.map(h => h.s));
+        const x0 = x + 0.4 * sp, x1 = Math.max(x0 + sp, all[i + 1].hx - 0.4 * sp), ya = Y(sa) + side * 0.75 * sp, yb = Y(sb) + side * 0.75 * sp;
+        const h = Math.min(1.3, 0.35 + (x1 - x0) / sp * 0.08) * sp, ex = up ? Math.max(ya, yb) : Math.min(ya, yb);
+        c.beginPath(); c.moveTo(x0, ya);
+        c.bezierCurveTo(x0 + (x1 - x0) * 0.25, ex + side * h, x1 - (x1 - x0) * 0.25, ex + side * h, x1, yb);
+        c.bezierCurveTo(x1 - (x1 - x0) * 0.25, ex + side * (h - 0.22 * sp), x0 + (x1 - x0) * 0.25, ex + side * (h - 0.22 * sp), x0, ya);
+        c.fill();
+        return;
+      }
       for (const s of ss) {
         const y = Y(s) + side * 0.65 * sp, x0 = x + 0.75 * sp, x1 = Math.max(x0 + sp, nx), h = Math.min(1.1, 0.25 + (x1 - x0) / sp * 0.08) * sp;
         c.beginPath(); c.moveTo(x0, y);

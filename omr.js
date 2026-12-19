@@ -1848,7 +1848,9 @@
       S.stems = stems.filter(s => s.st === st && s.v.x > S.xStart && s.heads.some(h => h.x > S.xStart));
       // 머리와 겹친 임시표는 임시표가 아니다(머리 밑에 붙은 이음줄을 내림표로 본 것): 임시표는 머리 왼쪽에 떨어져 있다
       const onHead = a => S.stems.some(s2 => s2.heads.some(h => h.x > a.x0 - 0.5 * HP && a.x1 > h.x - 0.2 * HP && Math.abs(h.y - a.y) < SP));
-      S.accs = myAcc.filter(a => !a.key && a.x > S.xStart && !onHead(a));
+      // 꼬리를 임시표로 본 것: 올린 기둥 바로 오른쪽(0.7칸 안)에서 기둥 끝 높이(1.5칸 안)에 시작하고 그 음의 머리보다 위에서 끝난다. 꼬리가 머리 높이까지 내려오는 큰 글꼴(HK > 1.25)은 2칸 안, 머리 아래 0.8칸까지
+      const isFlag = a => S.stems.some(s2 => s2.dir > 0 && s2.heads.length === 1 && a.x0 - s2.v.xb >= -0.2 * SP && a.x0 - s2.v.xb <= 0.7 * SP && a.y0 >= s2.v.y0 - 0.3 * SP && a.y0 <= s2.v.y0 + (HK > 1.25 ? 2.0 : 1.5) * SP && a.y1 < s2.heads[0].y + (HK > 1.25 ? 0.8 : 0) * SP);
+      S.accs = myAcc.filter(a => !a.key && a.x > S.xStart && !onHead(a) && !isFlag(a));
 
       // 마디줄
       const crosses = v => v.long && v.y0 <= st.top + 0.35 * SP && v.y1 >= st.bottom - 0.35 * SP;
@@ -2281,13 +2283,29 @@
         const byRest = h => S.rests.some(r => h.x > r.x0 && h.x - r.x1 < 0.6 * HP && Math.abs(h.y - r.y) < 1.2 * SP);
         // 빔 끝(다른 음의 기둥 끝 0.8칸 안)에 놓인 머리 윤곽도 머리가 아니다(굵은 16분 빔의 끝)
         const atTip = (s2, h) => S.stems.some(o => o !== s2 && Math.abs(o.v.x - h.x) < 1.5 * HP && Math.abs((o.dir > 0 ? o.v.y0 : o.v.y1) - h.y) < 0.8 * SP);
-        S.stems = S.stems.filter(s2 => !s2.heads.every(h => (h.band && (onOther(s2, h) || atTip(s2, h))) || (h.hole && byRest(h))));
+        // 구멍으로 찾은 빈 머리가 기둥에 너무 붙었거나(꼬리와 마디줄 사이 틈) 너무 떨어졌고(다른 기호 사이의 틈) 둘레 고리도 고르지 않으면 음표가 아니다.
+        // 진짜 빈 머리는 기둥이 머리 가장자리(머리 치수의 0.55~0.65)에 붙는다
+        const offStem = (s2, h) => { const d = Math.abs(s2.v.x - h.x) / HP; if (d >= 0.45 && d <= 0.75) return false; const r = ringScore(h.x, h.y); return !r || r.minQ < 0.62; };
+        // 머리 윤곽만으로 찾은 머리가 옆 음(1.8 머리폭 안)의 찬 머리와 같은 높이에 붙어 있으면 그 음의 꼬리·빔 끝이다
+        // (같은 높이로 이어지는 진짜 음도 윤곽으로만 잡힐 수 있다: 둘레 고리도 옅을 때만 뺀다)
+        const besideHead = (s2, h) => S.stems.some(o => o !== s2 && o.heads.some(q => q.blob && Math.abs(q.x - h.x) < 1.8 * HP && Math.abs(q.y - h.y) < 0.4 * SP)) && (ringScore(h.x, h.y) || { mean: 0 }).mean < 0.4;
+        S.stems = S.stems.filter(s2 => !s2.heads.every(h => (h.band && (onOther(s2, h) || atTip(s2, h) || besideHead(s2, h))) || (h.hole && (byRest(h) || offStem(s2, h)))));
+        // 위아래로 붙은 온음표 두 개(쉼표 갈고리 안의 두 틈)는 하나라도 고리가 아주 약하면(0.5 아래) 함께 뺀다
+        {
+          const weakW = w => { if (w.ringed) return false; const r = ringScore(w.x, w.y); return !r || r.minQ < 0.5; };
+          const gone = new Set();
+          for (const w of S.wholes) {
+            const stack = S.wholes.filter(o => Math.abs(o.x - w.x) <= 0.6 * HP);
+            if (stack.length >= 2 && stack.some(weakW)) for (const o of stack) gone.add(o);
+          }
+          if (gone.size) S.wholes = S.wholes.filter(w => !gone.has(w));
+        }
         S.wholes = S.wholes.filter(w => !far(w) || ledger(w.x, w.pos > 4));
       }
       out.push(S);
     }
 
-    return { P, W, H, staves, vlines, blobs, holes, stems, accidentals, comps, lab, per: out, darkAt, headH, HK, ringScore };
+    return { P, W, H, staves, vlines, blobs, holes, stems, accidentals, comps, lab, per: out, darkAt, headH, HK, ringScore, headFill };
   }
   /* ================= 7. 악보로 엮기 ================= */
 
@@ -2739,7 +2757,9 @@
     {
       // 가는 가로 획을 열에서 열로 따라가 매끄럽게 휜 줄기(호)를 모은다.
       // 곧은 선(셈여림 쐐기·괄호 줄·덧줄)과 짧은 획(글자·꼬리)은 호가 아니다.
-      const maxT = Math.max(3, Math.round(0.34 * SP)), maxT2 = Math.round(0.5 * SP);
+      // 머리가 큰 글꼴(작은 악보를 키운 굵은 그림)은 호도 굵게 번져 있다: 두께 기준을 넉넉히 둔다
+      const KT = HP / SP > 1.25 ? 1.45 : 1;
+      const maxT = Math.max(3, Math.round(0.34 * SP * KT)), maxT2 = Math.round(0.5 * SP * KT);
       const GAP = Math.round(0.5 * SP);
       const findArcs = (st, xFrom, xTo, heads, accs) => {
         const ya = st.zTop, yb = st.zBot;
@@ -2810,7 +2830,7 @@
           if (Math.abs(bow) < need || Math.abs(bow) > 0.45 * w + SP) continue;
           if (at < 0.2 || at > 0.8) continue;
           if ((bow > 0 ? neg : pos) > 0.12 * pts.length) continue;
-          if (tsum / pts.length > 0.34 * SP) continue;
+          if (tsum / pts.length > 0.34 * SP * KT) continue;
           // 4분의 1, 4분의 3 자리에서도 휜 만큼의 절반은 떨어져 있어야 한다(꺾인 선이 아니라 둥근 호)
           const dAt = f => { const q = pts[Math.round(f * (pts.length - 1))]; return (q.y - (a.y + (b.y - a.y) * (q.x - a.x) / w)) / bow; };
           if (dAt(0.25) < 0.35 || dAt(0.75) < 0.35) continue;
