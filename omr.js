@@ -1515,7 +1515,7 @@
       const tip = s.dir > 0 ? v.y0 : v.y1, inward = s.dir > 0 ? 1 : -1;
       const hy = s.dir > 0 ? Math.min(...s.heads.map(h => h.y)) : Math.max(...s.heads.map(h => h.y));
       const maxLen = Math.round(Math.min(2.4 * SP, Math.abs(hy - tip) - 1.5 * SP));
-      const minRun = Math.max(Math.round(0.25 * SP), st.t + 2);
+      let minRun = Math.max(Math.round(0.25 * SP), st.t + 2), clear = false;
       const scan = x => {
         const runs = [];
         if (x < 0 || x >= W) return runs;
@@ -1540,11 +1540,15 @@
           for (let y = ya; y <= yb; y++) if (sym[y * W + xo]) return false;
           return true;
         };
+        const onLine = (k0, k1) => {
+          const ya = Math.min(tip + inward * k0, tip + inward * k1), yb = Math.max(tip + inward * k0, tip + inward * k1);
+          return st.lines.some(l => yb >= l - st.t / 2 - 1 && ya <= l + st.t / 2 + 1);
+        };
         let run = 0;
         for (let k = -3; k <= maxLen + 1; k++) {
           const y = tip + inward * k;
           const b = k <= maxLen && y >= 0 && y < H && sym[y * W + x];
-          if (b) run++; else { if (run >= minRun && joined(k - run, k - 1) && !nub(k - run, k - 1)) runs.push(run); run = 0; }
+          if (b) run++; else { if (run >= minRun && joined(k - run, k - 1) && !nub(k - run, k - 1) && !(clear && onLine(k - run, k - 1))) runs.push(run); run = 0; }
         }
         return runs;
       };
@@ -1560,6 +1564,13 @@
       const rr = pick(scan(v.xb + off), scan(v.xb + off + 1)), ll = pick(scan(v.xa - off), scan(v.xa - off - 1));
       let n = Math.max(rr.length, ll.length);
       if (ll.length === 0 && rr.length === 1 && rr[0] >= 1.5 * SP) n = 2;
+      // 아래로 난 기둥 끝의 가늘게 비스듬한 작은 꼬리: 오른쪽에 한 토막만, 오선 줄에 닿지 않으면 조금 덜 두꺼워도 센다
+      if (n === 0 && s.dir < 0 && s.heads.length === 1 && minRun > Math.round(0.25 * SP)) {
+        minRun--; clear = true;
+        const r2 = pick(scan(v.xb + off), scan(v.xb + off + 1)), l2 = scan(v.xa - off);
+        if (r2.length === 1 && l2.length === 0) { n = 1; rr.push(r2[0]); }
+        minRun++; clear = false;
+      }
       s.flags = n; s.flagL = ll; s.flagR = rr; s.beamed = ll.length > 0;
     }
     for (const s of stems) if (s.flags == null) countFlags(s);
