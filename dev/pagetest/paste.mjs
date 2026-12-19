@@ -14,7 +14,7 @@ const browser = await chromium.launch(process.env.CHROME ? { executablePath: pro
 const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
 const errs = [];
 page.on('pageerror', e => errs.push(e.message));
-await page.goto(site.url + 'slides.html');
+await page.goto(site.url + 'index.html');
 const ok = (name, pass, info) => console.log(name, pass ? '통과' : '실패', info === undefined ? '' : JSON.stringify(info));
 const state = () => page.evaluate(() => ({
   text: document.getElementById('lyricIn').value, spans: document.querySelectorAll('.m-ln').length,

@@ -14,7 +14,7 @@ for (const [name, w, h] of [['wide', 1280, 860], ['phone', 390, 800]]) {
   const page = await browser.newPage({ viewport: { width: w, height: h }, acceptDownloads: true });
   page.on('console', m => { if (m.type() === 'error' && !/fonts\.googleapis|ERR_/.test(m.text())) errs.push(name + ': ' + m.text()); });
   page.on('pageerror', e => errs.push(name + ' pageerror: ' + e.message));
-  await page.goto(site.url + 'slides.html');
+  await page.goto(site.url + 'index.html');
   await page.setInputFiles('#pick', img);
   await page.waitForFunction(() => document.querySelectorAll('#out .slide').length > 0, null, { timeout: 60000 });
   const info = async () => page.evaluate(() => ({
@@ -31,10 +31,12 @@ for (const [name, w, h] of [['wide', 1280, 860], ['phone', 390, 800]]) {
     await page.waitForFunction(() => document.getElementById('lyricIn').value.length > 0, null, { timeout: 150000 });
     await page.waitForTimeout(800);
     console.log('  대본', JSON.stringify(await info()));
+    await page.click('#tgSetup');
     await page.click('#lUp');
     await page.waitForTimeout(600);
     console.log('  장당 3줄', JSON.stringify(await info()));
     await page.click('#lDn');
+    await page.keyboard.press('Escape');
     console.log('  읽은 제목', JSON.stringify(await page.inputValue('#titleIn')));
     await page.fill('#titleIn', '시험 제목');
     await page.waitForTimeout(600);
@@ -56,10 +58,12 @@ for (const [name, w, h] of [['wide', 1280, 860], ['phone', 390, 800]]) {
     // 검은 바탕을 고르면 악보의 획이 흰색으로 바뀐다(획의 화소 수는 그대로)
     const tone = () => page.evaluate(() => { const c = document.querySelectorAll('#out .slide canvas')[1]; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let k = 0, w = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 250) { if (d[i] < 40) k++; else if (d[i] > 215) w++; } return [k, w]; });
     const t0 = await tone();
+    await page.click('#tgSetup');
     await page.click('.swatches button[data-bg="#000000"]');
     await page.waitForTimeout(900);
     const t1 = await tone();
     await page.click('.swatches button[data-bg="#ffffff"]');
+    await page.keyboard.press('Escape');
     await page.waitForTimeout(900);
     const t2 = await tone();
     console.log('  검은 바탕', Math.abs(t1[1] - t0[0]) < 0.02 * t0[0] && Math.abs(t1[0] - t0[1]) < 0.02 * t0[1] && t2[0] === t0[0] ? '통과' : '실패', JSON.stringify([t0, t1, t2]));
@@ -67,7 +71,7 @@ for (const [name, w, h] of [['wide', 1280, 860], ['phone', 390, 800]]) {
     await dl.saveAs(outFile);
     console.log('  받은 파일', dl.suggestedFilename() === '시험 제목.pptx' ? '통과' : '실패', dl.suggestedFilename(), fs.statSync(outFile).size, '바이트');
     // PNG 받기: 여러 장이면 ZIP 한 개에 장마다 1920×1080 PNG
-    const [dz] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#savePng')]);
+    const [dz] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#tgOut').then(() => page.click('#savePng'))]);
     const zipFile = outFile.replace(/\.pptx$/, '') + '-png.zip';
     await dz.saveAs(zipFile);
     const z = fs.readFileSync(zipFile), names = [], sizes = [];
@@ -84,14 +88,14 @@ for (const [name, w, h] of [['wide', 1280, 860], ['phone', 390, 800]]) {
     console.log('  제목 자리 화소', ink);
   }
   if (name === 'phone') {
-    // 좁은 화면: 설정은 단추 하나로 접혀 있다가 누르면 막대 위로 열린다
-    const seen = () => page.evaluate(() => [getComputedStyle(document.getElementById('setup')).display !== 'none', Math.round(document.getElementById('sIn').getBoundingClientRect().width), Math.round(document.querySelector('.foot').getBoundingClientRect().height)]);
+    // 좁은 화면: 장 꾸미기는 톱니를 누르면 열리고 다시 누르면 닫힌다. 열린 칸은 화면 안에 든다
+    const seen = () => page.evaluate(() => { const r = document.getElementById('setup').getBoundingClientRect(); return [!document.getElementById('setup').hidden, Math.round(document.getElementById('sIn').getBoundingClientRect().width), Math.round(r.left), Math.round(r.right - innerWidth)]; });
     const a = await seen();
     await page.click('#tgSetup');
     const b = await seen();
     await page.click('#tgSetup');
     const c = await seen();
-    console.log('  설정 서랍', !a[0] && b[0] && b[1] > 150 && b[2] > a[2] && !c[0] ? '통과' : '실패', JSON.stringify([a, b, c]));
+    console.log('  장 꾸미기', !a[0] && b[0] && b[1] > 120 && b[2] >= 0 && b[3] <= 0 && !c[0] ? '통과' : '실패', JSON.stringify([a, b, c]));
   }
   await page.waitForTimeout(1500);
   await page.screenshot({ path: `slides-${name}.png`, fullPage: name === 'phone' });

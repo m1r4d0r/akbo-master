@@ -9,7 +9,7 @@ const ctx = await browser.newContext({ viewport: { width: 1100, height: 800 }, a
 const page = await ctx.newPage();
 page.on('pageerror', e => errs.push(e.message));
 page.on('console', m => { if (m.type() === 'error' && !/fonts\.googleapis|ERR_/.test(m.text())) errs.push(m.text()); });
-await page.goto(new URL('../../index.html', import.meta.url).href);
+await page.goto(new URL('../../listen.html', import.meta.url).href);
 await page.waitForTimeout(300);
 const body = async () => (await page.evaluate(() => document.getElementById('src').value)).split('\n').filter(l => !/^(제목|빠르기)/.test(l)).join(' / ');
 const setSong = async t => { if (await page.locator('#io').isHidden()) await page.click('#tgIo'); await page.fill('#src', t); await page.click('#xApply'); await page.waitForTimeout(200); };

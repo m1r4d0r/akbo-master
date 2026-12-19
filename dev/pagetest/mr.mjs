@@ -32,7 +32,7 @@ page.on('pageerror', e => errs.push(e.message));
 page.on('console', m => { if (m.type() === 'error' && !/fonts\.googleapis|ERR_|favicon/.test(m.text())) errs.push(m.text()); });
 let bad = 0;
 const check = (name, ok, note) => { if (!ok) bad++; console.log(`${name} ${ok ? '통과' : '실패'}${note == null ? '' : ' ' + note}`); };
-await page.goto(site.url + 'index.html');
+await page.goto(site.url + 'listen.html');
 const msg = () => page.evaluate(() => document.getElementById('msg').textContent);
 
 const bar = '도 레 미 파', low = '도, 도, 도, 도,';

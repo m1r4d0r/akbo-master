@@ -41,7 +41,7 @@ const site = await serve(), browser = await chromium.launch();
 let totDraft = 0, totHit = 0, totTruth = 0, totFound = 0;
 for (const img of files) {
   const page = await browser.newPage();
-  await page.goto(site.url + 'slides.html');
+  await page.goto(site.url + 'index.html');
   await page.setInputFiles('#pick', img);
   const name = img.split(/[\\/]/).pop();
   // 가사를 못 찾은 악보는 초안이 비어 있다: 알림 글을 보이고 정답의 줄 끝은 모두 놓친 것으로 센다

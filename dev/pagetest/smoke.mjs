@@ -7,7 +7,7 @@ for (const [name, w, h] of [['wide', 980, 900], ['phone', 390, 800]]) {
   const page = await browser.newPage({ viewport: { width: w, height: h } });
   page.on('console', m => { if (m.type() === 'error' && !/fonts\.googleapis|ERR_/.test(m.text())) errs.push(name + ': ' + m.text()); });
   page.on('pageerror', e => errs.push(name + ' pageerror: ' + e.message));
-  await page.goto(new URL('../../index.html', import.meta.url).href);
+  await page.goto(new URL('../../listen.html', import.meta.url).href);
   await page.waitForTimeout(400);
   const info = await page.evaluate(() => ({
     notes: document.querySelectorAll('.nt').length,

@@ -12,7 +12,7 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 const errs = [];
 page.on('pageerror', e => errs.push(e.message));
 page.on('console', m => { if (m.type() === 'error' && !/fonts\.googleapis|ERR_|favicon/.test(m.text())) errs.push(m.text()); });
-await page.goto(site.url + 'index.html');
+await page.goto(site.url + 'listen.html');
 await page.setInputFiles('#pick', img);
 await page.waitForSelector('.strip', { timeout: 60000 });
 await page.waitForTimeout(400);

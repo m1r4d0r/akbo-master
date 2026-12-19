@@ -9,14 +9,15 @@ const { chromium } = require('playwright');
 const [img, dir] = process.argv.slice(2);
 const site = await serve(), b = await chromium.launch(), page = await b.newPage({ viewport: { width: 1400, height: 1000 } });
 const errs = []; page.on('pageerror', e => errs.push(e.message));
-await page.goto(site.url + 'slides.html');
+await page.goto(site.url + 'index.html');
 await page.setInputFiles('#pick', img);
 await page.waitForFunction(() => document.getElementById('lyricIn').value.length > 0, null, { timeout: 150000 });
 await page.waitForTimeout(500);
 const dots0 = await page.locator('.m-nt').count();
-await page.click('#tgEngrave'); await page.waitForTimeout(1500);
+await page.click('#tgSetup'); await page.click('#tgEngrave'); await page.keyboard.press('Escape'); await page.waitForTimeout(1500);
 const dots = await page.locator('.m-nt').count();
-console.log('점', dots0 === 0 && dots > 0 ? '통과' : '실패', `끈 때 ${dots0}, 켠 때 ${dots}개, 빨강 ${await page.locator('.m-nt.bad').count()}`);
+// 한 화면 작업대: 엔진이 읽은 음은 '다시 그리기'와 상관없이 원본 위에 점으로 보인다
+console.log('점', dots0 > 0 && dots === dots0 ? '통과' : '실패', `오려 붙일 때 ${dots0}, 다시 그릴 때 ${dots}개, 빨강 ${await page.locator('.m-nt.bad').count()}`);
 // 장 그림의 잉크 지문
 const sig = () => page.evaluate(() => { let h = 0; for (const c of document.querySelectorAll('#out .slide canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 97) h = (h * 31 + d[i]) >>> 0; } return h; });
 const settle = () => page.waitForFunction(() => !document.getElementById('save').disabled, null, { timeout: 30000 }).then(() => page.waitForTimeout(1200));
@@ -87,7 +88,11 @@ console.log('→ 키', (await page.getAttribute('.m-nt.on', 'data-id')) !== befo
 }
 await page.keyboard.press('Escape'); await page.waitForTimeout(200);
 console.log('Esc', !(await page.locator('#lens').isVisible()) ? '통과' : '실패');
-await page.click('#tgEngrave'); await page.waitForTimeout(1200);
-console.log('끄면 점이 없어짐', (await page.locator('.m-nt').count()) === 0 ? '통과' : '실패');
+await page.click('#tgSetup'); await page.click('#tgEngrave'); await page.keyboard.press('Escape'); await page.waitForTimeout(1200);
+const dotsCut = await page.locator('.m-nt').count();
+await page.click('#tgDots'); await page.waitForTimeout(300);
+const dotsOff = await page.locator('.m-nt').count();
+await page.click('#tgDots'); await page.waitForTimeout(300);
+console.log('음표 점 끄기', dotsCut > 0 && dotsOff === 0 && (await page.locator('.m-nt').count()) === dotsCut ? '통과' : '실패', `${dotsCut} → ${dotsOff}`);
 console.log(errs.length ? '오류 ' + errs.join(' / ') : '오류 없음');
 await b.close(); site.close && site.close(); process.exit(0);

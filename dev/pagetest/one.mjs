@@ -1,0 +1,108 @@
+// 한 화면 작업대 시험: 악보를 넣으면 세 칸과 조표 칩이 서고, 재생하면 점과 장이 따라가고, 떠 있는 칸·접기·칸 너비가 움직인다
+//   node pagetest/one.mjs 악보.png 결과폴더
+import { createRequire } from 'module';
+import fs from 'fs';
+import { serve } from './serve.mjs';
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const [, , img, outDir] = process.argv;
+if (!img || !outDir) { console.log('악보 그림과 결과 폴더를 주세요'); process.exit(1); }
+fs.mkdirSync(outDir, { recursive: true });
+const site = await serve();
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
+const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+const errs = [];
+page.on('pageerror', e => errs.push(e.message + ' ' + (e.stack || '').split('\n')[1]));
+page.on('console', m => { if (m.type() === 'error' && !/fonts\.googleapis|ERR_/.test(m.text())) errs.push(m.text()); });
+const say = (name, ok, note) => console.log(name, ok ? '통과' : '실패', note || '');
+const wait = ms => page.waitForTimeout(ms);
+const shot = n => page.screenshot({ path: `${outDir}/${n}.png` });
+
+await page.goto(site.url + 'index.html');
+await shot('0-empty');
+await page.setInputFiles('#pick', img);
+await page.waitForFunction(() => document.getElementById('lyricIn').value.length > 0, null, { timeout: 150000 });
+await wait(1500);
+
+// 1. 세 칸과 조표 칩
+const chip = await page.evaluate(() => ({ shown: !document.getElementById('keyChip').hidden, name: document.getElementById('keyName').textContent, ask: !document.getElementById('keyAsk').hidden }));
+say('조표 칩', chip.shown && chip.ask && chip.name.includes('장조'), JSON.stringify(chip));
+const dots = await page.locator('.m-nt').count(), slides = await page.locator('#out .slide').count();
+say('세 칸', dots > 10 && slides > 1, `점 ${dots}, 장 ${slides}`);
+await shot('1-loaded');
+
+// 2. 조표 칸: 열면 '맞나요?'가 지워지고, 고르면 닫히며 칩이 바뀐다
+await page.click('#keyChip');
+await wait(200);
+await shot('2-key');
+const before = await page.textContent('#keyName');
+await page.click('#keyGrid button[data-f="0"]');
+await wait(800);
+const after = await page.evaluate(() => ({ name: document.getElementById('keyName').textContent, open: !document.getElementById('keyPop').hidden, ask: !document.getElementById('keyAsk').hidden }));
+say('조표 고르기', !after.open && !after.ask && after.name.startsWith('없음'), `${before} → ${after.name}`);
+// 되돌린다
+await page.click('#keyChip'); await page.click('#keyGrid i'); await wait(800);
+
+// 3. 톱니: 장 꾸미기 칸이 열리고 Esc로 닫힌다
+await page.click('#tgSetup'); await wait(200);
+const gearOpen = await page.isVisible('#setup');
+await shot('3-gear');
+await page.keyboard.press('Escape'); await wait(100);
+say('장 꾸미기', gearOpen && !(await page.isVisible('#setup')));
+
+// 4. 재생: 점과 장이 따라간다
+await page.click('#play');
+await wait(2500);
+const play = await page.evaluate(() => ({ now: document.querySelectorAll('.m-nt.now').length, slide: [...document.querySelectorAll('#out .slide')].findIndex(f => f.classList.contains('playing')), pos: document.getElementById('pos').textContent, clock: document.getElementById('clock').textContent, playing: document.body.classList.contains('playing') }));
+say('재생', play.playing && play.now > 0 && play.slide >= 0, JSON.stringify(play));
+await shot('4-play'); await page.screenshot({ path: outDir + '/4-bar.png', clip: { x: 0, y: 810, width: 700, height: 90 } });
+await page.click('#play');
+await wait(200);
+say('멈춤', !(await page.evaluate(() => document.body.classList.contains('playing'))));
+// 3번째 장을 눌러 그 장부터 듣기 자리로
+const segs = await page.locator('#prog button').count();
+if (segs > 2) { await page.click('#prog button:nth-child(3)'); await wait(200); }
+const jump = await page.textContent('#pos');
+say('장 고르기', segs === slides && (segs < 3 || jump.startsWith('3장')), `칸 ${segs}, ${jump}`);
+
+// 5. 가사에서 빈 줄을 하나 지우면 장이 하나 준다
+const n0 = slides;
+await page.evaluate(() => { const ta = document.getElementById('lyricIn'), v = ta.value, i = v.indexOf('\n\n'); if (i >= 0) { ta.value = v.slice(0, i) + v.slice(i + 1); ta.dispatchEvent(new Event('input', { bubbles: true })); } });
+await wait(1200);
+const n1 = await page.locator('#out .slide').count();
+say('빈 줄로 장 바꿈', n1 === n0 - 1, `${n0} → ${n1}`);
+
+// 6. 악보 칸 접기·펼치기, 칸 너비
+await page.click('#fold'); await wait(300);
+const folded = await page.evaluate(() => [document.getElementById('work').classList.contains('folded'), document.querySelector('.sheet').offsetWidth]);
+await shot('5-folded');
+await page.click('#unfold'); await wait(300);
+const g = await page.locator('.grip').first().boundingBox();
+const w0 = await page.evaluate(() => document.querySelector('.sheet').offsetWidth);
+await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2); await page.mouse.down(); await page.mouse.move(g.x - 120, g.y + g.height / 2, { steps: 5 }); await page.mouse.up();
+const w1 = await page.evaluate(() => document.querySelector('.sheet').offsetWidth);
+say('접기·너비', folded[0] && folded[1] < 70 && Math.abs(w0 - 120 - w1) < 8, `접힘 ${folded[1]}px, 너비 ${w0} → ${w1}`);
+await page.evaluate(() => localStorage.clear());
+
+// 7. 내보내기 → 글자 악보로 열기: 읽은 악보가 글자 악보 화면에 열린다
+await page.click('#tgOut'); await page.click('#toListen');
+await page.waitForURL(/listen\.html/, { timeout: 20000 });
+await wait(1500);
+const listen = await page.evaluate(() => ({ title: document.getElementById('title').textContent, notes: document.querySelectorAll('#score .nt').length }));
+say('글자 악보로 열기', listen.notes > 20, JSON.stringify(listen));
+await page.evaluate(() => localStorage.clear());
+await page.goto(site.url + 'slides.html');
+await page.waitForURL(/index\.html/, { timeout: 10000 });
+say('예전 주소', /index\.html$/.test(page.url()), page.url());
+await page.setInputFiles('#pick', img);
+await page.waitForFunction(() => document.getElementById('lyricIn').value.length > 0, null, { timeout: 150000 });
+await wait(800);
+
+// 8. 좁은 화면
+await page.setViewportSize({ width: 900, height: 900 }); await wait(400); await shot('6-tablet');
+await page.setViewportSize({ width: 390, height: 844 }); await wait(400); await shot('7-phone');
+const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+say('좁은 화면', over <= 1, `가로 넘침 ${over}px`);
+
+say('오류', !errs.length, errs.join(' | '));
+await browser.close(); site.close();

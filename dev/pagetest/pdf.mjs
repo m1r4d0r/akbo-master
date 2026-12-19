@@ -70,7 +70,7 @@ const body = t => t.split('\n').filter(l => l && !/^(제목|박자|빠르기|조
 
 /* ---------- 악보 미리 듣기 ---------- */
 async function listen(files, base) {
-  const page = await open('index.html', base);
+  const page = await open('listen.html', base);
   await page.setInputFiles('#pick', files);
   await page.waitForFunction(() => /마디 \d+개를 읽음|못했|없는|오류/.test(document.getElementById('msg').textContent), null, { timeout: 180000 });
   const out = await page.evaluate(() => ({ msg: document.getElementById('msg').textContent, text: document.getElementById('src').value, title: document.getElementById('title').textContent, strips: document.querySelectorAll('.strip').length, rows: document.querySelectorAll('.pair').length }));
@@ -96,7 +96,7 @@ check('열 수 없는 PDF', no.msg === 'PDF를 열지 못했습니다.', no.msg)
 
 /* ---------- 악보 PPT 만들기 ---------- */
 async function slides(files, shot) {
-  const page = await open('slides.html');
+  const page = await open('index.html');
   await page.setInputFiles('#pick', files);
   await page.waitForFunction(() => document.getElementById('lyricIn').value.length > 0 || /못했|없는|골라/.test(document.getElementById('msg').textContent), null, { timeout: 240000 });
   await page.waitForTimeout(1500);

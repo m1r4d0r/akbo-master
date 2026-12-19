@@ -14,7 +14,7 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 const errs = [];
 page.on('pageerror', e => errs.push(e.message + ' ' + (e.stack || '').split('\n')[1]));
 page.on('console', m => { if (m.type() === 'error' && !/fonts\.googleapis|ERR_/.test(m.text())) errs.push(m.text()); });
-await page.goto(site.url + 'slides.html');
+await page.goto(site.url + 'index.html');
 await page.setInputFiles('#pick', img);
 await page.waitForFunction(() => document.getElementById('lyricIn').value.length > 0, null, { timeout: 150000 });
 const wait = ms => page.waitForTimeout(ms);

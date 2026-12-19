@@ -13,7 +13,7 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 const errs = [];
 page.on('pageerror', e => errs.push(e.message));
 page.on('console', m => { if (m.type() === 'error' && !/fonts\.googleapis|ERR_/.test(m.text())) errs.push(m.text()); });
-await page.goto(site.url + 'slides.html');
+await page.goto(site.url + 'index.html');
 const tOpen = Date.now();
 await page.setInputFiles('#pick', img);
 const seen = new Set(); const watch = setInterval(async () => { try { const t = await page.textContent('#msg'); if (t && !seen.has(t.replace(/[0-9/]+/g, ''))) { seen.add(t.replace(/[0-9/]+/g, '')); console.log('  [' + ((Date.now() - tOpen) / 1000).toFixed(1) + 's] ' + t.slice(0, 80)); } } catch (e) {} }, 250);
@@ -21,15 +21,16 @@ await page.waitForFunction(() => document.getElementById('lyricIn').value.length
 await page.waitForTimeout(500); clearInterval(watch);
 console.log('  키움', await page.evaluate(() => { const c = document.getElementById('page'); return c.width + 'x' + c.height; }));
 const t0 = Date.now();
-if (process.env.MODE !== 'cut') await page.click('#tgEngrave');
+if (process.env.MODE !== 'cut') await page.click('#tgSetup'); await page.click('#tgEngrave'); await page.keyboard.press('Escape');
 await page.waitForFunction(() => document.querySelector('#out .slide') && !document.getElementById('save').disabled, null, { timeout: 30000 });
 await page.waitForTimeout(1500);
 // KEY=3처럼 주면 조표 고르기 칸에서 그 조표를 고른다(작은 악보에서 조표를 못 읽은 경우 시험)
 if (process.env.KEY != null && process.env.MODE !== 'cut') {
-  if (await page.isHidden('#engKey')) errs.push('조표 고르기 칸이 보이지 않음');
-  await page.selectOption('#engKey', process.env.KEY);
+  if (await page.isHidden('#keyChip')) errs.push('조표 칩이 보이지 않음');
+  await page.click('#keyChip');
+  await page.click(`#keyGrid button[data-f="${process.env.KEY}"]`);
   await page.waitForTimeout(1500);
-  console.log('  조표', await page.inputValue('#engKey'), await page.textContent('#msg'));
+  console.log('  조표', await page.textContent('#keyName'), await page.textContent('#msg'));
 }
 const info = await page.evaluate(() => ({ n: document.querySelectorAll('#out .slide').length, bad: document.querySelectorAll('#out .bad').length, msg: document.getElementById('msg').textContent, sp: window.__sp }));
 console.log(JSON.stringify(info), (Date.now() - t0) + 'ms');

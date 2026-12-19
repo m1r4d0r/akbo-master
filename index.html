@@ -3,151 +3,144 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>악보 미리 듣기</title>
-<link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&display=swap" rel="stylesheet">
+<title>악보 마스터</title>
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&family=Noto+Sans+KR:wght@700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="slides.css">
 </head>
-<body>
+<body class="cutting">
+<!-- 한 화면 작업대: 위 띠(상표 · 제목 · 조표 · 가져오기 · 내보내기 · 꾸미기 · PPT 받기) / 악보 · 가사 · 화면 장 세 칸 / 아래 재생 막대 -->
 <header class="top">
   <div class="masthead">
     <div class="brand"><svg class="brand-mark" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="10"/><path d="M13 10.6 24.4 8v3.4L13 14z"/><path class="stems" d="M14 23.4V11M23.4 20.8V9"/><ellipse cx="11.2" cy="23.6" rx="3.1" ry="2.4"/><ellipse cx="20.6" cy="21" rx="3.1" ry="2.4"/></svg>악보 마스터</div>
-    <nav class="nav" aria-label="도구"><a href="index.html" aria-current="page">악보 미리 듣기</a><a href="slides.html">악보 PPT 만들기</a></nav>
-    <div class="file-actions">
-      <button type="button" id="readBtn" class="read">악보 가져오기</button>
-      <input type="file" id="pick" accept="image/*,application/pdf,.pdf" multiple hidden>
-      <button type="button" id="tgIo" class="out" aria-pressed="false" aria-controls="io">내보내기</button>
+    <span class="rule" aria-hidden="true"></span>
+    <h1><input type="text" id="titleIn" class="title-in" placeholder="제목" aria-label="첫 장에 넣을 제목" autocomplete="off" spellcheck="false"></h1>
+    <div class="pop-wrap">
+      <button type="button" id="keyChip" class="chip-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="keyPop" hidden><span class="lbl">조표</span><b id="keyName"></b><span id="keyAsk" class="ask">맞나요?</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      <section id="keyPop" class="pop key-pop" role="dialog" aria-label="조표 고르기" hidden>
+        <div class="pop-head"><h2>조표</h2><p id="keyNote"></p><button type="button" class="x" data-close aria-label="닫기">✕</button></div>
+        <div id="keyGrid" class="key-grid" role="radiogroup" aria-label="조표"></div>
+      </section>
     </div>
-  </div>
-  <div class="workspace">
-    <h1 id="title" contenteditable="true" spellcheck="false"></h1>
-    <div id="pipes" class="pipes"></div>
-    <div class="view">
-      <button type="button" id="tgSrc" aria-pressed="true" hidden>원본</button>
-      <button type="button" id="tgMr" aria-pressed="false">음원</button>
-      <input type="file" id="pickMr" accept="audio/*,video/*" hidden>
+    <div class="file-actions">
+      <button type="button" id="openBtn" class="read">악보 가져오기</button>
+      <input type="file" id="pick" accept="image/*,application/pdf,.pdf" multiple hidden>
+      <div class="pop-wrap">
+        <button type="button" id="tgOut" class="plain" aria-haspopup="menu" aria-expanded="false" aria-controls="outMenu">내보내기<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <div id="outMenu" class="pop menu" role="menu" hidden>
+          <button type="button" id="savePng" role="menuitem" disabled>장마다 PNG 그림 받기</button>
+          <button type="button" id="toListen" role="menuitem" disabled>글자 악보로 열기<small>MusicXML · MIDI · 인쇄</small></button>
+        </div>
+      </div>
+      <div class="pop-wrap">
+        <button type="button" id="tgSetup" class="gear" aria-label="장 꾸미기" aria-haspopup="dialog" aria-expanded="false" aria-controls="setup"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+        <section id="setup" class="pop setup" role="dialog" aria-label="장 꾸미기" hidden>
+          <div class="pop-head"><h2>장 꾸미기</h2><button type="button" class="x" data-close aria-label="닫기">✕</button></div>
+          <div class="row"><span class="lb">장당 줄</span><button type="button" id="lDn" class="step" aria-label="장당 줄 수 줄이기">−</button><output id="lVal">2</output><button type="button" id="lUp" class="step" aria-label="장당 줄 수 늘리기">+</button></div>
+          <label class="row"><span class="lb">오선 크기</span><input type="range" id="sIn" min="50" max="100" step="5" value="100" aria-label="오선 크기"><output id="sVal">100%</output></label>
+          <label class="row"><span class="lb">가사 크기</span><input type="range" id="fIn" min="1" max="2.4" step="0.1" value="1.6" aria-label="가사 크기"><output id="fVal">1.6</output></label>
+          <label class="row"><span class="lb">위아래</span><input type="range" id="yIn" min="-200" max="200" step="10" value="0" aria-label="줄 전체를 위아래로 옮기기"><output id="yVal">0</output></label>
+          <div class="row"><span class="lb">바탕색</span>
+            <div class="swatches" role="group" aria-label="바탕색">
+              <button type="button" data-bg="#ffffff" aria-pressed="true" aria-label="흰색"></button>
+              <button type="button" data-bg="#000000" aria-pressed="false" aria-label="검은색"></button>
+            </div>
+          </div>
+          <div class="row"><span class="lb">오선</span>
+            <div class="seg" role="group" aria-label="장의 오선">
+              <button type="button" id="engCut" aria-pressed="true">원본 오려 붙이기</button>
+              <button type="button" id="tgEngrave" aria-pressed="false" title="엔진이 읽은 음표로 악보를 새로 그립니다">다시 그리기</button>
+            </div>
+          </div>
+          <div class="row wrap">
+            <button type="button" id="tgEdge" class="opt" aria-pressed="true">테두리</button>
+            <button type="button" id="tgChords" class="opt" aria-pressed="false">코드 이름</button>
+          </div>
+        </section>
+      </div>
+      <button type="button" id="save" class="read" disabled>PPT 받기</button>
     </div>
   </div>
 </header>
 
 <p id="msg" class="msg" role="status"></p>
 
-
-<section id="io" class="io" hidden>
-  <div class="iorow">
-    <button type="button" id="xXml">MusicXML</button>
-    <button type="button" id="xMidi">MIDI</button>
-    <button type="button" id="xPrint">인쇄</button>
-    <span class="gapx"></span>
-    <button type="button" id="xCopy">글자 악보 복사</button>
-    <button type="button" id="xApply">아래 글자 악보로 바꾸기</button>
-    <button type="button" id="reset">예시 곡으로</button>
-  </div>
-  <textarea id="src" rows="5" spellcheck="false" autocomplete="off" aria-label="글자 악보"></textarea>
-</section>
-
-<main id="score" class="score"></main>
-
-<div id="ring" class="ring" role="toolbar" aria-label="고른 음 고치기" hidden>
-  <button type="button" id="eDel" style="--a:206.5deg" aria-label="지우기"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="l" d="M5 5l10 10M15 5L5 15"/></svg></button>
-  <button type="button" id="eFlat" style="--a:181.5deg" aria-pressed="false" aria-label="반음 내림">♭</button>
-  <button type="button" id="eSharp" style="--a:162.5deg" aria-pressed="false" aria-label="반음 올림">♯</button>
-  <div id="durs">
-    <button type="button" data-dur="4" style="--a:137.5deg" aria-pressed="false" aria-label="온음표"><svg viewBox="0 0 20 26" aria-hidden="true"><ellipse class="o" cx="10" cy="13" rx="4.6" ry="3.3" transform="rotate(-22 10 13)"/></svg></button>
-    <button type="button" data-dur="2" style="--a:118.5deg" aria-pressed="false" aria-label="2분음표"><svg viewBox="0 0 20 26" aria-hidden="true"><ellipse class="o" cx="8" cy="20" rx="4.6" ry="3.3" transform="rotate(-22 8 20)"/><path class="l" d="M12.3 19V4"/></svg></button>
-    <button type="button" data-dur="1" style="--a:99.5deg" aria-pressed="false" aria-label="4분음표"><svg viewBox="0 0 20 26" aria-hidden="true"><ellipse class="h" cx="8" cy="20" rx="4.6" ry="3.3" transform="rotate(-22 8 20)"/><path class="l" d="M12.3 19V4"/></svg></button>
-    <button type="button" data-dur="0.5" style="--a:80.5deg" aria-pressed="false" aria-label="8분음표"><svg viewBox="0 0 20 26" aria-hidden="true"><ellipse class="h" cx="8" cy="20" rx="4.6" ry="3.3" transform="rotate(-22 8 20)"/><path class="l" d="M12.3 19V4"/><path class="l" d="M12.3 4c1 5 6 6 4.6 12"/></svg></button>
-    <button type="button" data-dur="0.25" style="--a:61.5deg" aria-pressed="false" aria-label="16분음표"><svg viewBox="0 0 20 26" aria-hidden="true"><ellipse class="h" cx="8" cy="20" rx="4.6" ry="3.3" transform="rotate(-22 8 20)"/><path class="l" d="M12.3 19V4"/><path class="l" d="M12.3 4c1 5 6 6 4.6 12M12.3 9c1 5 6 6 4.6 12"/></svg></button>
-    <button type="button" id="eDot" style="--a:42.5deg" aria-pressed="false" aria-label="점"><svg viewBox="0 0 20 26" aria-hidden="true"><ellipse class="h" cx="8" cy="13" rx="4.6" ry="3.3" transform="rotate(-22 8 13)"/><circle class="h" cx="16" cy="13" r="1.9"/></svg></button>
-  </div>
-  <button type="button" id="eRest" style="--a:17.5deg" aria-pressed="false" aria-label="쉼표"><svg viewBox="0 0 20 26" aria-hidden="true"><path class="l" d="M8 4l5 6.5l-4 5l5 6.5q-6.5 -2.5 -5 4"/></svg></button>
-  <button type="button" id="eTie" style="--a:-1.5deg" aria-pressed="false" aria-label="붙임줄"><svg viewBox="0 0 20 26" aria-hidden="true"><circle class="h" cx="4" cy="17" r="2.6"/><circle class="h" cx="16" cy="17" r="2.6"/><path class="l" d="M4 11Q10 4 16 11"/></svg></button>
-  <button type="button" id="eReset" style="--a:-26.5deg" aria-label="처음 읽은 대로"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="l" d="M4.2 8.6a6.3 6.3 0 1 1 0.3 4.6M3.6 4.2v4.6h4.6"/></svg></button>
-</div>
-<div id="insRing" class="ring ins-ring" role="toolbar" aria-label="끼워 넣기" hidden>
-  <button type="button" id="iNote" style="--a:132deg" aria-label="음표"><svg viewBox="0 0 20 26" aria-hidden="true"><ellipse class="h" cx="8" cy="20" rx="4.6" ry="3.3" transform="rotate(-22 8 20)"/><path class="l" d="M12.3 19V4"/></svg></button>
-  <button type="button" id="iRest" style="--a:90deg" aria-label="쉼표"><svg viewBox="0 0 20 26" aria-hidden="true"><path class="l" d="M8 4l5 6.5l-4 5l5 6.5q-6.5 -2.5 -5 4"/></svg></button>
-  <button type="button" id="iBar" style="--a:48deg" aria-label="마디줄"><svg viewBox="0 0 20 26" aria-hidden="true"><path class="l" d="M3 8h14M3 12h14M3 16h14M3 20h14M10 5v18"/></svg></button>
-</div>
+<main class="work" id="work">
+  <section class="sheet col" aria-labelledby="sheetH">
+    <button type="button" id="unfold" class="rail" aria-label="악보 칸 펼치기" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg><span>악보</span><b id="railBad"></b></button>
+    <div class="col-head">
+      <h2 id="sheetH">악보</h2>
+      <button type="button" id="tgDots" class="opt" aria-pressed="true" hidden title="엔진이 읽은 음표를 원본 위에 점으로 보입니다. 점을 누르면 그 자리에서 고칩니다">음표 점</button>
+      <button type="button" id="badBtn" class="bad-chip" hidden></button>
+      <button type="button" id="engReset" class="opt" hidden disabled title="고친 음을 모두 처음 읽은 대로 되돌립니다(Ctrl+Z로 다시 살림)">고친 음 초기화</button>
+      <button type="button" id="fold" class="icon" aria-label="악보 칸 접기" title="악보 칸 접기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+    </div>
+    <div class="col-body sheet-body">
+      <p id="empty" class="empty">악보 그림이나 PDF를 여기에 놓거나 붙여 넣으세요.<br>가사가 있으면 먼저 가사 칸에 붙여 넣어 두세요. 그 가사대로 장을 만듭니다. 비워 두면 악보에서 읽어 초안을 적습니다.</p>
+      <div id="stage" class="stage" hidden>
+        <canvas id="page"></canvas>
+        <div id="marks" class="marks"></div>
+        <div id="notes" class="notes"></div>
+        <div id="lens" class="lens" hidden>
+          <canvas aria-label="고른 음 둘레를 키운 원본"></canvas>
+          <div class="lens-head"><p class="lens-info"></p><button type="button" data-op="close" title="닫기(Esc)" aria-label="닫기">✕</button></div>
+          <div class="lens-tools">
+            <button type="button" data-op="prev" title="앞 음(←)" aria-label="앞 음">◀</button><button type="button" data-op="next" title="다음 음(→)" aria-label="다음 음">▶</button><span class="sep"></span><button type="button" data-op="up" title="한 음 위로(↑)">▲</button><button type="button" data-op="down" title="한 음 아래로(↓)">▼</button><button type="button" data-op="sharp" title="반음 올리기(Shift+↑)">♯</button><button type="button" data-op="flat" title="반음 내리기(Shift+↓)">♭</button>
+            <span class="sep"></span>
+            <button type="button" data-dur="4" title="온음표(1)">온</button><button type="button" data-dur="2" title="2분음표(2)">2</button><button type="button" data-dur="1" title="4분음표(4)">4</button><button type="button" data-dur="0.5" title="8분음표(8)">8</button><button type="button" data-dur="0.25" title="16분음표(6)">16</button><button type="button" data-op="dot" title="점(.)">점</button><button type="button" data-op="tie" title="붙임줄(T)">붙임줄</button>
+            <span class="sep"></span>
+            <button type="button" data-op="del" title="지우기·살리기(Delete)">지우기</button><button type="button" data-op="revert" title="이 음을 처음 읽은 대로">되돌리기</button>
+          </div>
+          <p class="lens-keys">↑↓ 높이 · Shift+↑↓ ♯♭ · ←→ 앞뒤 음 · 1 2 4 8 6 길이 · . 점 · T 붙임줄 · Delete 지우기 · Ctrl+Z 되돌리기</p>
+        </div>
+      </div>
+    </div>
+  </section>
+  <div class="grip" data-grip="sheet" role="separator" aria-orientation="vertical" aria-label="악보 칸 너비" tabindex="0"></div>
+  <section class="lyric col" aria-labelledby="lyricH">
+    <div class="col-head"><h2 id="lyricH">가사</h2><span id="lyrCount" class="sub"></span></div>
+    <p class="col-hint"><b>Enter</b> 줄 바꿈 · <b>빈 줄</b> 장 바꿈</p>
+    <div class="col-body lyric-body">
+      <div id="gut" class="gut" aria-hidden="true"></div>
+      <textarea id="lyricIn" class="lyric-in" wrap="off" placeholder="가사가 있으면 붙여 넣으세요(악보를 열기 전에도 됩니다). 비워 두면 악보에서 읽어 초안을 적습니다. 부르는 차례대로, 한 줄이 악보 한 줄, 빈 줄이 장을 바꾸는 자리입니다." aria-label="가사 대본" autocomplete="off" spellcheck="false"></textarea>
+    </div>
+  </section>
+  <div class="grip" data-grip="lyric" role="separator" aria-orientation="vertical" aria-label="가사 칸 너비" tabindex="0"></div>
+  <section class="out-col col" aria-labelledby="outH">
+    <div class="col-head"><h2 id="outH">화면 장</h2><output id="count" class="sub"></output></div>
+    <div id="out" class="out col-body" aria-label="화면 장"></div>
+  </section>
+</main>
 
 <footer class="foot">
-<section id="sound" class="drawer" hidden>
+<div class="bar" id="player">
   <div class="grp">
-    <span class="lb">옥타브</span>
-    <button type="button" id="oDn" aria-label="한 옥타브 낮게">−</button>
-    <output id="oVal">+1</output>
-    <button type="button" id="oUp" aria-label="한 옥타브 높게">+</button>
+    <button type="button" id="play" class="primary play" aria-label="재생" disabled><svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg><svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button>
+    <button type="button" id="rew" aria-label="처음으로" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path class="l" d="M6 5v14M18 6l-9 6 9 6z"/></svg></button>
+    <button type="button" id="loop" aria-label="되풀이" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path class="l" d="M4 11V9a3 3 0 0 1 3-3h12l-3-3M20 13v2a3 3 0 0 1-3 3H5l3 3"/></svg></button>
+  </div>
+  <div class="prog-wrap">
+    <div class="prog-top"><span id="pos"></span><span id="clock"></span></div>
+    <div id="prog" class="prog"></div>
+  </div>
+  <div class="grp">
+    <span class="lb">빠르기</span>
+    <button type="button" id="tDn" aria-label="느리게">−</button><output id="tVal">80</output><button type="button" id="tUp" aria-label="빠르게">+</button>
   </div>
   <div class="grp">
     <span class="lb">조옮김</span>
-    <button type="button" id="sDn" aria-label="반음 낮게">−</button>
-    <output id="sVal">0</output>
-    <button type="button" id="sUp" aria-label="반음 높게">+</button>
+    <button type="button" id="xDn" aria-label="반음 낮게">−</button><output id="xVal">0</output><button type="button" id="xUp" aria-label="반음 높게">+</button>
   </div>
-  <div class="grp" id="mrTools" hidden>
-    <span class="lb">음원 시작</span>
-    <button type="button" id="mrBeatDn" aria-label="한 박 앞으로">−박</button>
-    <button type="button" id="mrDn" aria-label="조금 앞으로">−</button>
-    <output id="mrVal">0.00초</output>
-    <button type="button" id="mrUp" aria-label="조금 뒤로">+</button>
-    <button type="button" id="mrBeatUp" aria-label="한 박 뒤로">+박</button>
-    <button type="button" id="mrPick">다른 음원</button>
-  </div>
-</section>
-<div class="bar" id="player">
-  <div class="grp">
-    <button type="button" id="play" class="primary">재생</button>
-    <button type="button" id="rew">처음으로</button>
-    <button type="button" id="loop" aria-pressed="false">되풀이</button>
-  </div>
-  <div class="grp">
-    <button type="button" id="tDn" aria-label="느리게">−</button>
-    <span class="lb">빠르기</span><output id="tVal">100</output>
-    <button type="button" id="tUp" aria-label="빠르게">+</button>
-  </div>
-  <div class="grp k-note">
-    <button type="button" id="eChord">겹음</button>
-    <button type="button" id="eAdd">추가</button>
-    <button type="button" id="eBar">마디줄</button>
-  </div>
-  <div class="grp end">
-    <button type="button" class="undo">되돌리기</button>
-    <button type="button" id="tgSound" aria-pressed="false" aria-controls="sound">소리 설정</button>
-  </div>
-</div>
-<div class="bar tools" id="barTools" hidden>
-  <div class="grp k-bar">
-    <button type="button" id="bRepEnd" aria-pressed="false">도돌이 끝</button>
-    <button type="button" id="bRepStart" aria-pressed="false">도돌이 시작</button>
-    <button type="button" id="bV1" aria-pressed="false">1번 괄호</button>
-    <button type="button" id="bV2" aria-pressed="false">2번 괄호</button>
-    <button type="button" id="bDel">마디줄 지우기</button>
-  </div>
-  <div class="grp end"><button type="button" class="undo">되돌리기</button></div>
-</div>
-<div class="bar tools" id="timeTools" hidden>
-  <div class="grp k-bar" id="times">
-    <button type="button" data-ts="2/4" aria-pressed="false">2/4</button>
-    <button type="button" data-ts="3/4" aria-pressed="false">3/4</button>
-    <button type="button" data-ts="4/4" aria-pressed="false">4/4</button>
-    <button type="button" data-ts="6/8" aria-pressed="false">6/8</button>
-    <button type="button" data-ts="3/8" aria-pressed="false">3/8</button>
-    <button type="button" data-ts="2/2" aria-pressed="false">2/2</button>
-  </div>
-  <div class="grp end"><button type="button" class="undo">되돌리기</button></div>
-</div>
-<div class="bar tools" id="keyTools" hidden>
-  <div class="grp k-bar">
-    <button type="button" id="kDn" aria-label="내림표 쪽으로">♭ 쪽</button>
-    <output id="kVal">없음</output>
-    <button type="button" id="kUp" aria-label="올림표 쪽으로">♯ 쪽</button>
-  </div>
-  <div class="grp end"><button type="button" class="undo">되돌리기</button></div>
 </div>
 </footer>
+
 <script src="omr.js"></script>
-<script src="export.js"></script>
+<script src="ocr/tesseract.min.js"></script>
+<script src="lyrics.js"></script>
+<script src="cut.js"></script>
+<script src="engrave.js"></script>
+<script src="pptx.js"></script>
 <script src="pages.js"></script>
-<script src="beat.js"></script>
-<script src="app.js"></script>
+<script src="slides.js"></script>
 </body>
 </html>
