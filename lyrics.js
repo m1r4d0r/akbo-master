@@ -395,6 +395,8 @@
       if (i === 0 || /^\d{1,2}[.)]/.test(b.text)) b.text = b.text.replace(/^\d{1,2}[.)]?(?=[가-힣□])/, '');
       if (/[가-힣]/.test(b.text)) b.text = b.text.replace(/\d/g, '□');
       // 혼자 떨어진 영문자 한 자(내→H)는 어디서든, 숫자 한 자는 줄 첫 덩이(절 번호)가 아니면 잘못 읽은 한글이다
+      // H는 ㄴ과 ㅐ가 붙은 모양 그대로라 '내'로 되돌린다
+      else if (b.text === 'H') b.text = '내';
       else if (/^[A-Za-z]$/.test(b.text) || (i > 0 && /^\d$/.test(b.text))) b.text = '□';
       if (!/[가-힣□]/.test(b.text)) b.skip = true;
     });

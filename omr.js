@@ -1280,7 +1280,9 @@
         if (!minArea && (c.b.h < 0.36 * HP || c.b.w < 0.45 * HP)) continue;
         if (!heads.every(h => Math.abs(h.y - c.b.y) >= 0.4 * SP)) continue;
         const sameSide = (dir > 0) === (c.dx > 0);
-        const near = heads.some(h => Math.abs(h.y - c.b.y) >= 0.3 * SP && Math.abs(h.y - c.b.y) <= 0.75 * SP);
+        // 2도 화음은 낮은 음이 왼쪽, 높은 음이 오른쪽이다: 내린 기둥의 왼쪽(반대편) 머리는 더 낮고, 올린 기둥의 오른쪽 머리는 더 높다.
+        // 반대로 놓인 머리는 옆 음표의 것이다(번진 기둥을 가진 이웃 16분음표 등)
+        const near = heads.some(h => Math.abs(h.y - c.b.y) >= 0.3 * SP && Math.abs(h.y - c.b.y) <= 0.75 * SP && (dir > 0 ? c.b.y < h.y : c.b.y > h.y));
         if (sameSide || near) heads.push(c.b);
       }
       return { dir, heads };
@@ -3141,6 +3143,55 @@
     // 온쉼표 하나뿐인 마디는 한 마디 쉼
     for (const part of parts) for (const bar of part.bars) {
       if (bar.events.length === 1 && bar.events[0].type === 'rest' && bar.events[0].kind === 'whole') { bar.events[0].d = bar.L; bar.sum = bar.L; }
+    }
+
+    /* --- 옆 음표와 잉크가 붙어 한 덩어리가 된 8분쉼표: 8분 하나만큼 모자란 마디에서 음표 사이 빈틈의 쉼표 모양 잉크를 찾는다 --- */
+    for (const part of parts) for (const bar of part.bars) {
+      if (!bar.events.length || Math.abs(bar.L - bar.sum - 0.5) > 1e-6 || !bar.staff || !bar.staff.S) continue;
+      if (bar.events.some(e => e.shared)) continue;
+      const st = bar.staff.S.st, dk = A.darkAt;
+      const evs = bar.events.slice().sort((a, b) => a.x - b.x);
+      const rightOf = e => {
+        if (e.type === 'rest') return e.x1 != null ? e.x1 : e.x + 0.5 * SP;
+        let x = Math.max(...e.heads.map(h => h.x)) + 0.62 * HP;
+        if (e.stem && e.dir > 0) x = Math.max(x, e.stem.v.xb + (e.flags > 0 && !e.stem.beamed ? 1.1 * SP : 1));
+        if (e.dots) x += 0.6 * SP;
+        return x;
+      };
+      const leftOf = e => {
+        if (e.type === 'rest') return e.x0 != null ? e.x0 : e.x - 0.5 * SP;
+        let x = Math.min(...e.heads.map(h => h.x)) - 0.62 * HP;
+        if (e.stem && e.dir < 0) x = Math.min(x, e.stem.v.xa - 1);
+        if (e.heads.some(h => h.acc)) x -= 1.2 * SP;
+        return x;
+      };
+      const onLine = y => st.lines.some(ly => Math.abs(y - ly) <= st.t / 2 + 1);
+      const ya = Math.round(st.top + 0.5 * SP), yb = Math.round(st.bottom - 0.5 * SP);
+      const found = [];
+      for (let i = 0; i + 1 < evs.length; i++) {
+        const xa = Math.ceil(rightOf(evs[i])) + 1, xb = Math.floor(leftOf(evs[i + 1])) - 1;
+        if (xb - xa + 1 < 0.6 * SP) continue;
+        let n = 0, x0 = Infinity, x1 = -1, y0 = Infinity, y1 = -1, maxRun = 0;
+        for (let x = xa; x <= xb; x++) {
+          let run = 0;
+          // 세로 획의 길이(임시표·기둥 가려내기)는 오선 줄 자리를 건너뛰고 잰다: 줄이 굵은 작은 그림에서는 쉼표의 비스듬한 획도 줄과 이어져 길어 보인다
+          for (let y = Math.round(st.top - 0.3 * SP); y <= Math.round(st.bottom + 0.3 * SP); y++) {
+            if (onLine(y)) continue;
+            const d = dk(x, y) > 0.5;
+            run = d ? run + 1 : 0; if (run > maxRun) maxRun = run;
+            if (d && y >= ya && y <= yb) { n++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+          }
+        }
+        if (n < 0.3 * SP * SP || maxRun > 1.2 * SP) continue;
+        const w = x1 - x0 + 1, h = y1 - y0 + 1;
+        if (w < 0.4 * SP || w > 1.6 * SP || h < 1.2 * SP || h > 2.4 * SP) continue;
+        found.push({ i, x: (x0 + x1) / 2, x0, x1, y: (y0 + y1) / 2 });
+      }
+      if (found.length !== 1) continue;
+      const f = found[0];
+      bar.events.push({ type: 'rest', x: f.x, x0: f.x0, x1: f.x1, y: f.y, kind: 'rest8', far: false, base: 0.5, dots: 0, d: 0.5, glued: true });
+      bar.events.sort((a, b) => a.x - b.x);
+      bar.sum = bar.events.reduce((a, e) => a + e.d, 0);
     }
 
     /* --- 리듬 검산: 박자에 안 맞는 마디는 가장 의심스러운 곳을 고쳐 맞춘다 --- */
