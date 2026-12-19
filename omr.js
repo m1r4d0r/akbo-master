@@ -1633,7 +1633,7 @@
         const w = kw;
       if (w >= 0.5 && w <= 1.95 && h >= 1.3 && h < 2.28 && Math.abs(relY) <= 3.8 && (w <= 1.75 || st.t >= 3)) return 'rest8';
       // 손으로 그린 듯 큼직한 8분쉼표: 16분쉼표보다 넓다(1.75칸 넘게)
-      if (w > 1.75 && w <= 2.1 && h >= 1.3 && h < 2.28 && Math.abs(relY) <= 1.5 && sh.fill >= 0.2 && sh.fill <= 0.5) return 'rest8';
+      if (w > 1.75 && w <= 2.3 && h >= 1.3 && h < 2.28 && Math.abs(relY) <= 1.5 && sh.fill >= 0.2 && sh.fill <= 0.5) return 'rest8';
       // 큼직하게 그린 4분쉼표: 오선 한가운데에 서서 위·아래 줄 가까이까지 닿는다
       if (w > 1.75 && w <= 2.1 && h >= 3.2 && h <= 4.0 && Math.abs(relY) <= 0.5 && sh.fill >= 0.3 && sh.fill <= 0.6 && sh.botRatio >= 0.45) return 'rest4';
       if (w >= 0.5 && w <= 1.75 && Math.abs(relY) <= 3.8) {
@@ -1932,6 +1932,23 @@
         if (S.midTimes.some(t => t.x0 <= x1 && t.x1 >= x0)) continue;
         c.kind = 'time'; if (d) d.kind = 'time';
         S.midTimes.push({ x0, x1 });
+      }
+
+      // 숫자가 마디줄(겹세로줄)과 한 덩어리로 붙어 덩어리로 못 찾은 박자표: 마디줄 바로 뒤 1.3칸 폭의 오선 위 절반·아래 절반이 모두 잉크로 차 있고 음표 머리가 없으면 박자표다.
+      // 그 자리에서 잡은 임시표(숫자의 세로획)는 지운다
+      for (const b of S.barlines) {
+        if (b.xb < S.xStart + SP || S.midTimes.some(t => t.x0 - b.xb >= -1 && t.x0 - b.xb <= 2.2 * SP)) continue;
+        const x0 = Math.round(b.xb + 0.3 * SP), x1 = Math.round(x0 + 1.3 * SP);
+        if (x1 >= st.xR) continue;
+        if (S.stems.some(s2 => s2.heads.some(h => h.x >= x0 - 0.3 * SP && h.x <= x1 + 0.3 * SP))) continue;
+        const up = inkIn(sym, W, H, x0, st.top + 0.15 * SP, x1, st.mid - 0.15 * SP), dn = inkIn(sym, W, H, x0, st.mid + 0.15 * SP, x1, st.bottom - 0.15 * SP);
+        const area = (x1 - x0 + 1) * (st.mid - st.top - 0.3 * SP);
+        if (up.n < 0.3 * area || dn.n < 0.3 * area || up.n > 2 * dn.n || dn.n > 2 * up.n) continue;
+        // 숫자는 제 절반 칸의 거의 모든 행에 잉크가 있다(쉼표·음표 조각은 한쪽이 빈다)
+        const rowsFull = (ya, yb) => { let n = 0, m = 0; for (let y = Math.round(ya); y <= Math.round(yb); y++) { m++; for (let x = x0; x <= x1; x++) if (sym[y * W + x]) { n++; break; } } return n >= 0.85 * m; };
+        if (!rowsFull(st.top + 0.15 * SP, st.mid - 0.15 * SP) || !rowsFull(st.mid + 0.15 * SP, st.bottom - 0.15 * SP)) continue;
+        S.midTimes.push({ x0, x1 });
+        S.accs = S.accs.filter(a => !(a.x1 >= x0 - 2 && a.x0 <= x1 + 2));
       }
 
       // 도돌이 괄호(1. 2.): 오선 위의 얇고 긴 가로선 + 왼쪽 끝의 내려오는 세로 토막
