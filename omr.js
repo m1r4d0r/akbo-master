@@ -1742,7 +1742,7 @@
         const top = c.y0, bot = c.y1;
         if (nearY(top, st.top) && nearY(bot, st.mid) && c.w >= 0.6 * SP && c.w <= 2.6 * SP) return 'top';
         if (nearY(top, st.mid) && nearY(bot, st.bottom) && c.w >= 0.6 * SP && c.w <= 2.6 * SP) return 'bot';
-        if (nearY(top, st.top) && nearY(bot, st.bottom) && c.w >= 0.8 * SP && c.w <= 2.6 * SP && !vlines.some(v => v.barlike && v.x >= c.x0 && v.x <= c.x1)) return 'both';
+        if (nearY(top, st.top) && nearY(bot, st.bottom) && c.w >= 0.8 * SP && c.w <= 2.6 * SP && !vlines.some(v => v.barlike && v.x >= c.x0 && v.x <= c.x1 && v.y1 > c.y0 && v.y0 < c.y1)) return 'both';
         if (nearY(top, st.top + SP) && nearY(bot, st.bottom - SP) && c.w >= 1.2 * SP && c.w <= 2.2 * SP) return 'common';
         return null;
       };
@@ -1846,6 +1846,7 @@
       for (const c of mine) {
         if (c.kind || c.x1 <= px) continue;
         if (inAccBox(c)) continue;
+        if (c.y1 < st.top - 0.5 * SP || c.y0 > st.bottom + 0.5 * SP) continue; // 오선 밖(코드 이름 글자 등)
         if (c.x0 - px > 2.2 * SP) break;
         const dk = digitKind(c);
         if (dk) {
