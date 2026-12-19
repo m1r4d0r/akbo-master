@@ -2718,7 +2718,8 @@
       if (!S2 || Math.abs(S2.keyFifths || 0) >= Math.abs(fifths) || S2.clefRight == null) continue;
       const kEnd = S2.clefRight + (0.3 + 1.0 * Math.abs(fifths)) * HP;
       const before = bar.events.length;
-      bar.events = bar.events.filter(e => (e.x0 != null ? e.x0 : e.x) > kEnd);
+      // (8분·4분쉼표는 조표가 뭉개진 모양이 아니다: 남긴다)
+      bar.events = bar.events.filter(e => (e.x0 != null ? e.x0 : e.x) > kEnd || (e.type === 'rest' && (e.kind === 'rest8' || e.kind === 'rest4') && !e.far));
       if (bar.events.length !== before && !bar.events.length) bar.absent = bar.absent || false;
     }
     // 임시표로 조표 검산: 조표에 든 음에는 임시표를 붙이지 않는다.
