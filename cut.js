@@ -166,9 +166,16 @@
           let at = -1;
           for (let d = 0; d <= reach && at < 0; d++) for (const y of [mid - d, mid + d]) if (y > a && y < c[1] && sparse(y)) { at = y; break; }
           if (at < 0) continue;
+          // 틈은 거의 빈 행까지만 넓힌다: 짧은 2절 줄(로 돌아 와서)은 글자가 성겨도 줄이다
+          // (마지막 단 밑은 주석·저작권 글이 붙기 쉬워 예전대로 성긴 행을 모두 틈으로 본다)
+          // 가르는 자리 둘레에 완전히 빈 행이 두 줄 이어진 곳이 있을 때만 그렇게 한다(글자가 커서 두 줄 높이로 보이는 한 줄은 예전대로)
+          const near0 = y => wide[y - bottom] <= Math.max(1, 0.1 * peak);
+          let gapRow = false;
+          for (let y = Math.max(a + 1, mid - reach); y < Math.min(c[1] - 1, mid + reach) && !gapRow; y++) gapRow = wide[y - bottom] === 0 && wide[y + 1 - bottom] === 0;
+          const empty = y => !next || !gapRow || near0(y);
           let lo = at, hi = at;
-          while (lo - 1 > a && sparse(lo - 1)) lo--;
-          while (hi + 1 < c[1] && sparse(hi + 1)) hi++;
+          while (lo - 1 > a && sparse(lo - 1) && (empty(lo - 1) || lo - 1 >= mid)) lo--;
+          while (hi + 1 < c[1] && sparse(hi + 1) && (empty(hi + 1) || hi + 1 <= mid)) hi++;
           const gone = new Set(), touch = new Set(), half = (lo + hi) / 2;
           for (let y = lo; y <= hi; y++) for (let x = x0; x <= x1; x++) {
             const id = cc.lab[y * W + x];
