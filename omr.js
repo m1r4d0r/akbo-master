@@ -2154,6 +2154,8 @@
           if (far) { c.kind = 'other'; S.others.push(c); }
         } else S.others.push(c);
       }
+      // 음자리표 바로 뒤(머리 2.2개 안)의 16분쉼표는 뭉개진 조표·박자표의 부스러기다
+      if (S.clefRight != null) S.rests = S.rests.filter(r => !(r.kind === 'rest16' && r.x < S.clefRight + 2.2 * HP));
       // 머리 바로 옆의 점이 오선 토막을 타고 머리와 한 덩어리가 된 경우: 머리 오른쪽에서 오선 띠를 빼고 뭉친 잉크를 찾는다
       {
         const band = y => st.lines.some(ly => Math.abs(y - ly) <= st.t / 2 + 1);
@@ -2326,6 +2328,9 @@
         // (같은 높이로 이어지는 진짜 음도 윤곽으로만 잡힐 수 있다: 둘레 고리도 옅을 때만 뺀다)
         const besideHead = (s2, h) => S.stems.some(o => o !== s2 && o.heads.some(q => q.blob && Math.abs(q.x - h.x) < 1.8 * HP && Math.abs(q.y - h.y) < 0.4 * SP)) && (ringScore(h.x, h.y) || { mean: 0 }).mean < 0.4;
         S.stems = S.stems.filter(s2 => !s2.heads.every(h => (h.band && (onOther(s2, h) || atTip(s2, h) || besideHead(s2, h))) || (h.hole && (byRest(h) || offStem(s2, h)))));
+        // 오선 오른쪽 끝(끝 겹세로줄 사이)에 놓인 빈 머리는 음표가 아니다
+        S.stems = S.stems.filter(s2 => !s2.heads.every(h => !h.blob && h.x > st.xR - 0.6 * HP));
+        S.wholes = S.wholes.filter(w => w.x <= st.xR - 0.6 * HP);
         // 위아래로 붙은 온음표 두 개(쉼표 갈고리 안의 두 틈)는 하나라도 고리가 아주 약하면(0.5 아래) 함께 뺀다
         {
           const weakW = w => { if (w.ringed) return false; const r = ringScore(w.x, w.y); return !r || r.minQ < 0.5; };
@@ -3124,7 +3129,7 @@
               out.push({ d: 1 * mul, cost: c, what: '2분음표 → 4분음표', set: () => { e.filled = true; e.base = 1; } });
             }
           } else {
-            out.push({ d: 0, cost: e.shared ? 1 : 3.5, what: e.shared ? '다른 성부의 쉼표' : '쉼표 아님', set: () => { e.drop = true; } });
+            out.push({ d: 0, cost: e.shared ? 1 : 4.2, what: e.shared ? '다른 성부의 쉼표' : '쉼표 아님', set: () => { e.drop = true; } });
             const k = e.kind;
             const swap = (to, base, cost) => out.push({ d: base * mul, cost, what: '쉼표 종류 바꿈', set: () => { e.kind = to; e.base = base; } });
             if (k === 'rest4') { swap('rest16', 0.25, 2.5); swap('rest8', 0.5, 4); }
