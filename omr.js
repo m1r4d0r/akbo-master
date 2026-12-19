@@ -2097,7 +2097,8 @@
             if (!r || r.mean < 0.78 || r.minQ < 0.7) r = ring(x, cy, 0.88);
             if (!r || r.mean < 0.78 || r.minQ < 0.7) continue;
             const iv = inner(x, cy);
-            if (iv > 0.25) continue;
+            // (키운 그림은 속이 회색으로 번진다: 고리가 아주 뚜렷하면 속이 조금 짙어도 받는다)
+            if (iv > 0.25 && !(iv <= 0.33 && r.mean >= 0.83 && r.minQ >= 0.76)) continue;
             cands.push({ x, y: cy, sc: r.mean - iv });
           }
         }
