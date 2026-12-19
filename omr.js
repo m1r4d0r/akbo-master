@@ -1935,7 +1935,6 @@
       }
 
       // 숫자가 마디줄(겹세로줄)과 한 덩어리로 붙어 덩어리로 못 찾은 박자표: 마디줄 바로 뒤 1.3칸 폭의 오선 위 절반·아래 절반이 모두 잉크로 차 있고 음표 머리가 없으면 박자표다.
-      // 그 자리에서 잡은 임시표(숫자의 세로획)는 지운다
       for (const b of S.barlines) {
         if (b.xb < S.xStart + SP || S.midTimes.some(t => t.x0 - b.xb >= -1 && t.x0 - b.xb <= 2.2 * SP)) continue;
         const x0 = Math.round(b.xb + 0.3 * SP), x1 = Math.round(x0 + 1.3 * SP);
@@ -1947,7 +1946,7 @@
         // 숫자는 제 절반 칸의 거의 모든 행에 잉크가 있다(쉼표·음표 조각은 한쪽이 빈다)
         const rowsFull = (ya, yb) => { let n = 0, m = 0; for (let y = Math.round(ya); y <= Math.round(yb); y++) { m++; for (let x = x0; x <= x1; x++) if (sym[y * W + x]) { n++; break; } } return n >= 0.85 * m; };
         if (!rowsFull(st.top + 0.15 * SP, st.mid - 0.15 * SP) || !rowsFull(st.mid + 0.15 * SP, st.bottom - 0.15 * SP)) continue;
-        S.midTimes.push({ x0, x1 });
+        // 숫자를 읽지 못하므로 박자 바꿈으로는 치지 않고(뒤 마디들의 박자가 흐트러진다) 그 자리의 임시표만 지운다
         S.accs = S.accs.filter(a => !(a.x1 >= x0 - 2 && a.x0 <= x1 + 2));
       }
 
