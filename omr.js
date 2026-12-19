@@ -2434,7 +2434,9 @@
         // 덧줄은 머리 양옆으로 조금씩 나온 가는 가로줄이다
         const thinAt = x => {
           if (x < 0 || x >= W) return false;
-          for (let d = -2; d <= 2; d++) {
+          // (loose: 스캔한 악보는 오선 아래가 조금 벌어져 덧줄이 제자리보다 반 칸 가까이 밀려 있기도 하다)
+          const dd = loose ? Math.round(0.45 * SP) : 2;
+          for (let d = -dd; d <= dd; d++) {
             const yy = yL + d;
             if (yy < 1 || yy >= H - 1 || !bin[yy * W + x]) continue;
             let a2 = yy, b2 = yy;
