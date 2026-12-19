@@ -9,7 +9,7 @@
   // pins: 사람이 잡아 준 구간(줄 이름표 → { from, to }), sel: 고른 줄의 이름표, pick: 구간을 잡는 중에 먼저 누른 글자 자리,
   // cap: 쪽이 많아 뒤쪽을 읽지 않았을 때 그 알림,
   // staff: 오선 크기(1이 가장 큰 것, 가사 글자의 크기는 따라 줄지 않는다), shift: 줄 전체를 위아래로 옮긴 만큼(1080 높이에서의 화소, 아래가 +)
-  const st = { reading: null, model: null, lines: 2, lyric: 1.6, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '', R: null, score: null, edits: new Map(), hist: [], nsel: null, keys: [], keyFix: null, keySeen: false, dots: true, multi: [], ins: null };
+  const st = { reading: null, model: null, lines: 2, lyric: 1.6, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '', R: null, score: null, edits: new Map(), hist: [], nsel: null, keys: [], keyFix: null, keySeen: false, dots: true, multi: [], ins: null, face: 'gothic', noteSty: 'normal', restSty: 'std' };
   const say = t => { $('msg').textContent = t || ''; };
   // 시험 도구가 들여다볼 수 있게(주소에 ?debug가 있을 때만)
   if (/[?&]debug\b/.test(location.search)) self.__akbo = st;
@@ -848,12 +848,19 @@
 
   /* ---------- 장 짜기와 미리보기 ---------- */
   // 가사 글자: 굵은 고딕으로 쓴다. 폭 재기와 그리기에 같은 글꼴을 쓴다
-  const LYRIC_FACE = '"Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", "Nanum Gothic", "Noto Sans CJK KR", sans-serif';
+  // 가사 글꼴(톱니 안에서 고른다): 이름 → [글꼴 줄, 굵기]. 고딕이 기본
+  const FACES = {
+    gothic: ['"Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", "Nanum Gothic", "Noto Sans CJK KR", sans-serif', 700],
+    serif: ['"Gowun Batang", "Nanum Myeongjo", "AppleMyungjo", "Batang", serif', 700],
+    round: ['"Jua", "Noto Sans KR", "Malgun Gothic", sans-serif', 400],
+    dohyeon: ['"Do Hyeon", "Noto Sans KR", "Malgun Gothic", sans-serif', 400]
+  };
+  let LYRIC_FACE = FACES.gothic[0], LYRIC_W = 700;
   const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   const widths = new Map(), glyphs = new Map();
   function measure(s) {
     let w = widths.get(s);
-    if (w === undefined) { pen.font = `700 100px ${LYRIC_FACE}`; w = pen.measureText(s).width / 100; widths.set(s, w); }
+    if (w === undefined) { pen.font = `${LYRIC_W} 100px ${LYRIC_FACE}`; w = pen.measureText(s).width / 100; widths.set(s, w); }
     return w;
   }
   function glyph(s, px) {
@@ -863,7 +870,7 @@
     if (glyphs.size > 600) glyphs.clear();
     const w = Math.max(1, Math.ceil(measure(s) * px) + 4), h = Math.ceil(px * 1.2);
     pen.canvas.width = w; pen.canvas.height = h;
-    pen.font = `700 ${px}px ${LYRIC_FACE}`; pen.textBaseline = 'alphabetic'; pen.textAlign = 'center'; pen.fillStyle = '#000';
+    pen.font = `${LYRIC_W} ${px}px ${LYRIC_FACE}`; pen.textBaseline = 'alphabetic'; pen.textAlign = 'center'; pen.fillStyle = '#000';
     pen.fillText(s, w / 2, Math.round(px * 0.9));
     const d = pen.getImageData(0, 0, w, h).data, alpha = new Float32Array(w * h);
     for (let i = 0; i < w * h; i++) alpha[i] = d[i * 4 + 3] / 255;
@@ -912,8 +919,25 @@
   }
 
   // 가사 글이 있으면 그 글을 대본으로 짜고, 없으면 원본 가사 그림 그대로 가로에 맞춰 나눈다
+  // 가사 글꼴의 글자 받기: 한글 웹 글꼴은 글자 묶음별로 나뉘어 처음 쓸 때 받아진다. 받기 전에 재거나 그리면 그 글자만 대체 글꼴이 되어
+  // 장에 그대로 남는다. 가사·제목에 쓰인 글자 가운데 아직 받지 않은 것을 받고, 새로 받은 것이 있으면 폭을 다시 재어 장을 새로 그린다
+  const gotChars = new Map();
+  function ensureGlyphs() {
+    if (!document.fonts || !document.fonts.load) return;
+    const key = LYRIC_W + ' ' + LYRIC_FACE, have = gotChars.get(key) || new Set();
+    gotChars.set(key, have);
+    const need = [...new Set((st.text + st.title).replace(/\s/g, ''))].filter(ch => !have.has(ch));
+    if (!need.length) return;
+    for (const ch of need) have.add(ch);
+    document.fonts.load(`${LYRIC_W} 40px ${LYRIC_FACE}`, need.join('')).then(fs => {
+      if (!fs || !fs.length) return;
+      widths.clear(); glyphs.clear(); st.keys = [];
+      replan();
+    }, () => {});
+  }
   function replan() {
     if (!st.model) return;
+    ensureGlyphs();
     // 엔진이 읽은 음: 원본 위의 점, 재생, 다시 그리기가 함께 쓴다
     st.score = null;
     if (st.R) {
@@ -931,7 +955,7 @@
     // 시험용: 주소에 ?cut이 있으면 늘 원본을 오려 붙인다(오려 붙이기 경로를 시험하는 데 쓴다)
     st.fallback = !!st.score && (FORCE_CUT || !total || (total - st.score.bad.length) / total < 0.7);
     if (st.score && !st.fallback) {
-      const o = { lines: st.lines, staff: st.staff, lyric: st.lyric, face: LYRIC_FACE, measure, titled: !!st.title.trim(), shift: st.shift };
+      const o = { lines: st.lines, staff: st.staff, lyric: st.lyric, face: LYRIC_FACE, weight: LYRIC_W, style: { notes: st.noteSty, rest: st.restSty }, measure, titled: !!st.title.trim(), shift: st.shift };
       // 가사 대본이 있으면 잘라 쓰기와 같은 방법으로 줄마다 원본의 구간을 찾고, 그 구간의 음표를 한 줄로 그려 대본 글자를 놓는다
       if (st.text.trim() && !st.reading) o.script = SheetCut.planScript(st.model, { text: st.text, lines: st.lines, lyric: st.lyric, staff: st.staff, chords: st.chords, measure, pins: st.pins });
       st.plan = SheetEngrave.plan(st.score, o);
@@ -1166,6 +1190,26 @@
   };
   const toggle = (id, key) => { $(id).onclick = () => { st[key] = !st[key]; $(id).setAttribute('aria-pressed', String(st[key])); replan(); }; };
   toggle('tgChords', 'chords'); toggle('tgEdge', 'edge');
+  // 가사 글꼴·음표 모양·쉼표 모양: 고른 것을 기억해 두고, 글꼴은 받은 뒤에 폭을 다시 재어 짠다
+  const LOOK = 'akbo-look';
+  const segPick = (id, v) => { for (const b of $(id).children) b.setAttribute('aria-pressed', String(b.dataset.v === v)); };
+  const saveLook = () => { try { localStorage.setItem(LOOK, JSON.stringify({ face: st.face, notes: st.noteSty, rest: st.restSty })); } catch (e) { /* 저장소를 못 쓰는 곳 */ } };
+  function setFace(v, quiet) {
+    if (!FACES[v]) return;
+    st.face = v; [LYRIC_FACE, LYRIC_W] = FACES[v]; segPick('faceSeg', v);
+    const go = () => { widths.clear(); glyphs.clear(); replan(); };
+    if (document.fonts && document.fonts.load) document.fonts.load(`${LYRIC_W} 40px ${LYRIC_FACE}`, '가나다').then(go, go); else go();
+    if (!quiet) saveLook();
+  }
+  $('faceSeg').onclick = e => { const b = e.target.closest('[data-v]'); if (b) setFace(b.dataset.v); };
+  $('noteSeg').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; st.noteSty = b.dataset.v; segPick('noteSeg', st.noteSty); saveLook(); replan(); };
+  $('restSeg').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; st.restSty = b.dataset.v; segPick('restSeg', st.restSty); saveLook(); replan(); };
+  try {
+    const L = JSON.parse(localStorage.getItem(LOOK) || '{}');
+    if (L.notes) { st.noteSty = L.notes; segPick('noteSeg', L.notes); }
+    if (L.rest) { st.restSty = L.rest; segPick('restSeg', L.rest); }
+    if (L.face && L.face !== 'gothic') setFace(L.face, true);
+  } catch (e) { /* 저장소를 못 쓰는 곳 */ }
   $('tgDots').onclick = () => { st.dots = !st.dots; $('tgDots').setAttribute('aria-pressed', String(st.dots)); if (!st.dots) st.nsel = null; paintNotes(); };
 
   /* ---------- 떠 있는 칸: 조표 고르기 · 내보내기 · 장 꾸미기 ---------- */

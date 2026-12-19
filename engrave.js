@@ -396,7 +396,7 @@
       });
       return { lines: placed, boxes, key: 'E' + p };
     });
-    const pl = { engraved: true, sp, F, face: opt.face || FACE, pages: out, slides: out.map(pg => pg.lines.map((ln, i) => ({ key: pg.key + '.' + i }))), bad: score.bad };
+    const pl = { engraved: true, sp, F, face: opt.face || FACE, weight: opt.weight || 700, style: opt.style || null, pages: out, slides: out.map(pg => pg.lines.map((ln, i) => ({ key: pg.key + '.' + i }))), bad: score.bad };
     // 대본대로 짠 것이면 잘라 쓰기의 대본 정보(줄마다 찾은 자리, 장 번호)를 그대로 넘긴다: 원본 위 구간 표시와 줄 고르기·장 옮기기에 쓴다
     if (opt.script) Object.assign(pl, { slides: opt.script.slides, script: opt.script.script, tracks: opt.script.tracks });
     return pl;
@@ -494,7 +494,7 @@
   function pageKey(pl, p) {
     const pg = pl.pages[p];
     if (!pg) return '';
-    let k = pl.sp.toFixed(3) + '|' + pl.F + '|' + pl.face;
+    let k = pl.sp.toFixed(3) + '|' + pl.F + '|' + pl.face + '|' + pl.weight + '|' + JSON.stringify(pl.style || '');
     for (const L of pg.lines) {
       k += '#' + L.y0.toFixed(1) + (L.first ? 'f' : '') + L.src.rows;
       for (const B of L.bars) {
@@ -522,8 +522,12 @@
 
   /* ---------- 3. 그리기 ---------- */
   // 한 장을 그려 잉크의 짙기(0~1, 1920×1080)를 돌려준다. 바탕색·테두리는 SheetCut.compose가 입힌다
+  // 그리는 모양(plan의 style: { notes: 'normal'|'bold'|'round', rest: 'std'|'old' }). 그릴 때마다 정한다
+  let STY = { bold: 1, head: 1, round: false, oldRest: false };
+  const styleOf = st => ({ bold: st && st.notes === 'bold' ? 1.55 : 1, head: st && st.notes === 'bold' ? 1.1 : 1, round: !!(st && st.notes === 'round'), oldRest: !!(st && st.rest === 'old') });
   function render(score, pl, index, opt) {
     opt = opt || {};
+    STY = styleOf(pl.style);
     const cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(OUT_W, OUT_H) : Object.assign(document.createElement('canvas'), { width: OUT_W, height: OUT_H });
     const c = cv.getContext('2d', { willReadFrequently: true });
     c.fillStyle = c.strokeStyle = '#000';
@@ -575,7 +579,7 @@
     const seen = new Set();
     for (const q of all) if (q.e.beam && !seen.has(q.e.beam)) { seen.add(q.e.beam); drawBeam(c, q.e.beam, all, sp, Y, top); }
     // 오선
-    c.lineWidth = Math.max(1.2, 0.11 * sp);
+    c.lineWidth = Math.max(1.2, 0.11 * sp * (STY.bold > 1 ? 1.3 : 1));
     for (let k = 0; k < 5; k++) { const y = Math.round(y0 + k * sp) + 0.5; c.beginPath(); c.moveTo(L.x0, y); c.lineTo(xEnd, y); c.stroke(); }
     // 음자리표·조표·박자표
     let x = L.x0 + 0.8 * sp;
@@ -620,7 +624,7 @@
       }
     });
     // 가사
-    c.font = `700 ${pl.F * sp}px ${pl.face}`; c.textAlign = 'center'; c.textBaseline = 'alphabetic';
+    c.font = `${pl.weight || 700} ${pl.F * sp}px ${pl.face}`; c.textAlign = 'center'; c.textBaseline = 'alphabetic';
     for (let r = 0; r < L.src.rows; r++) {
       const ln = L.src.ln;
       const y = L.rowY(r);
@@ -659,8 +663,9 @@
   }
 
   function drawHead(c, x, y, sp, hollow, whole) {
-    c.save(); c.translate(x, y); c.rotate(whole ? 0 : -0.35);
-    const rx = (whole ? 0.8 : 0.64) * sp, ry = 0.44 * sp;
+    c.save(); c.translate(x, y); c.rotate(whole || STY.round ? 0 : -0.35);
+    // 둥근 머리: 기울이지 않고 덜 납작하게
+    const rx = (whole ? 0.8 : STY.round ? 0.56 : 0.64) * sp * STY.head, ry = (STY.round && !whole ? 0.5 : 0.44) * sp * STY.head;
     c.beginPath(); c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); c.fill();
     if (hollow) {
       c.globalCompositeOperation = 'destination-out';
@@ -684,7 +689,7 @@
     const ss = e.heads.map(h => h.s).sort((a, b) => a - b);
     // 덧줄
     c.fillStyle = '#000';
-    const lw = Math.max(1.2, 0.12 * sp);
+    const lw = Math.max(1.2, 0.12 * sp * STY.bold);
     for (const s of [ss[0], ss[ss.length - 1]]) {
       if (s <= top - 10) for (let k = top - 10; k >= s; k -= 2) c.fillRect(x - 1.05 * sp, Y(k) - lw / 2, 2.1 * sp, lw);
       if (s >= top + 2) for (let k = top + 2; k <= s; k += 2) c.fillRect(x - 1.05 * sp, Y(k) - lw / 2, 2.1 * sp, lw);
@@ -708,7 +713,7 @@
       let ye = up ? yHi - 3.4 * sp : yLo + 3.4 * sp;
       const mid = y0 + 2 * sp;
       if (up && ye > mid) ye = mid; if (!up && ye < mid) ye = mid;
-      c.fillRect(sx - 0.06 * sp, Math.min(ye, up ? yLo : yHi), 0.12 * sp, Math.abs((up ? yLo : yHi) - ye));
+      c.fillRect(sx - 0.06 * sp * STY.bold, Math.min(ye, up ? yLo : yHi), 0.12 * sp * STY.bold, Math.abs((up ? yLo : yHi) - ye));
       const n = e.base === 0.5 ? 1 : e.base === 0.25 ? 2 : e.base === 0.125 ? 3 : 0;
       for (let k = 0; k < n; k++) drawFlag(c, sx, ye + (up ? 1 : -1) * k * 0.8 * sp, up, sp);
     }
@@ -749,11 +754,19 @@
     c.save(); c.translate(x, m); c.scale(sp, sp); c.lineCap = 'round'; c.lineJoin = 'round';
     if (e.base >= 4) c.fillRect(-0.6, -1, 1.2, 0.5);
     else if (e.base >= 2) c.fillRect(-0.6, -0.5, 1.2, 0.5);
+    else if (e.base >= 1 && STY.oldRest) {
+      // 옛 모양 4분쉼표: 8분쉼표를 좌우로 뒤집은 꼴(옛 찬송가 악보)
+      c.scale(-1, 1); c.lineWidth = 0.15 * STY.bold;
+      c.beginPath(); c.moveTo(0.45, -0.75); c.lineTo(-0.15, 1.25); c.stroke();
+      c.beginPath(); c.arc(-0.3, -0.7, 0.26, 0, 7); c.fill();
+      c.beginPath(); c.moveTo(-0.3, -0.55); c.quadraticCurveTo(0.1, -0.4, 0.45, -0.78); c.stroke();
+      c.scale(-1, 1);
+    }
     else if (e.base >= 1) {
-      c.lineWidth = 0.3; c.beginPath(); c.moveTo(-0.25, -1.5); c.lineTo(0.4, -0.65); c.lineTo(-0.25, 0.15); c.lineTo(0.4, 0.95); c.quadraticCurveTo(-0.45, 0.65, -0.05, 1.5); c.stroke();
+      c.lineWidth = 0.3 * STY.bold; c.beginPath(); c.moveTo(-0.25, -1.5); c.lineTo(0.4, -0.65); c.lineTo(-0.25, 0.15); c.lineTo(0.4, 0.95); c.quadraticCurveTo(-0.45, 0.65, -0.05, 1.5); c.stroke();
     } else {
       const n = e.base === 0.5 ? 1 : e.base === 0.25 ? 2 : 3;
-      c.lineWidth = 0.13;
+      c.lineWidth = 0.13 * STY.bold;
       c.beginPath(); c.moveTo(0.45 + 0.0, -0.75); c.lineTo(-0.15 - 0.35 * (n - 1), 1.25 + 0.0); c.stroke();
       for (let k = 0; k < n; k++) {
         const dx = -0.35 * k, dy = 0.95 * k;
@@ -784,7 +797,7 @@
     const T = 0.48 * sp, G = 0.75 * sp;
     for (const q of qs) {
       const sx = sxOf(q), ye = lineAt(sx, base), yr = rootOf(q);
-      c.fillRect(sx - 0.06 * sp, Math.min(ye, yr), 0.12 * sp, Math.abs(yr - ye));
+      c.fillRect(sx - 0.06 * sp * STY.bold, Math.min(ye, yr), 0.12 * sp * STY.bold, Math.abs(yr - ye));
     }
     const levels = q => (q.e.base === 0.5 ? 1 : q.e.base === 0.25 ? 2 : 3);
     const bar = (x0, x1, lv) => {

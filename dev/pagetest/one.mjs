@@ -47,6 +47,16 @@ await page.click('#keyChip'); await page.click('#keyGrid i'); await wait(800);
 await page.click('#tgSetup'); await wait(200);
 const gearOpen = await page.isVisible('#setup');
 await shot('3-gear');
+// 가사 글꼴·음표·쉼표 모양: 고르면 장이 다시 그려지고 고른 것이 기억된다
+const sig = () => page.evaluate(() => { let h = 0; for (const c of document.querySelectorAll('#out .slide canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 97) h = (h * 31 + d[i]) >>> 0; } return h; });
+const settle = () => page.waitForFunction(() => !document.getElementById('save').disabled, null, { timeout: 30000 }).then(() => wait(1500));
+const g0 = await sig();
+await page.click('#faceSeg [data-v="serif"]'); await settle();
+const g1 = await sig();
+await page.click('#noteSeg [data-v="bold"]'); await page.click('#restSeg [data-v="old"]'); await settle();
+const g2 = await sig(), saved = await page.evaluate(() => localStorage.getItem('akbo-look'));
+say('글꼴·음표·쉼표 모양', g1 !== g0 && g2 !== g1 && /serif/.test(saved) && /bold/.test(saved) && /old/.test(saved), saved);
+await page.click('#faceSeg [data-v="gothic"]'); await page.click('#noteSeg [data-v="normal"]'); await page.click('#restSeg [data-v="std"]'); await settle();
 await page.keyboard.press('Escape'); await wait(100);
 say('장 꾸미기', gearOpen && !(await page.isVisible('#setup')));
 

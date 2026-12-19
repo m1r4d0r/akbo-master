@@ -21,6 +21,8 @@ console.log('점', dots0 > 0 && dots === dots0 && (await page.evaluate(() => !!d
 // 장 그림의 잉크 지문
 const sig = () => page.evaluate(() => { let h = 0; for (const c of document.querySelectorAll('#out .slide canvas')) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 97) h = (h * 31 + d[i]) >>> 0; } return h; });
 const settle = () => page.waitForFunction(() => !document.getElementById('save').disabled, null, { timeout: 30000 }).then(() => page.waitForTimeout(1200));
+// 글꼴을 다 받고 장을 다시 짠 뒤의 그림을 기준으로 삼는다(늦게 온 글꼴로 폭이 바뀌면 장이 한 번 더 그려진다)
+await page.evaluate(() => document.fonts.ready); await settle();
 const s0 = await sig();
 const dot = page.locator('.m-nt').nth(3), box = await dot.boundingBox(), id = await dot.getAttribute('data-id');
 const top = async () => page.evaluate(id => document.querySelector(`.m-nt[data-id="${id}"]`).getBoundingClientRect().top, id);

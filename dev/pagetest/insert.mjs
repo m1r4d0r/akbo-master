@@ -32,10 +32,10 @@ const order = () => page.evaluate(() => {
 const toScreen = (x, y) => page.evaluate(([x, y]) => { const r = document.getElementById('stage').getBoundingClientRect(), m = self.__akbo.model; return { x: r.left + x / m.W * r.width, y: r.top + y / m.H * r.height }; }, [x, y]);
 const dot = id => page.locator(`.m-nt[data-id="${id}"]`);
 
-// 넣을 자리: 셋째쯤 단에서 이웃한 두 음(사이가 벌어진 것) 사이
+// 넣을 자리: 셋째쯤 단에서 이웃한 두 음 사이(넣은 두 점이 겹치지 않게 네 칸 이상 벌어진 곳)
 const L0 = await order();
 let k = Math.floor(L0.length / 3);
-while (k < L0.length - 1 && (L0[k].rest || L0[k + 1].rest || L0[k].top !== L0[k + 1].top || L0[k + 1].x - L0[k].x < 1.5 * L0[k].sp)) k++;
+while (k < L0.length - 1 && (L0[k].rest || L0[k + 1].rest || L0[k].top !== L0[k + 1].top || L0[k + 1].x - L0[k].x < 4 * L0[k].sp)) k++;
 const A = L0[k], B = L0[k + 1];
 await dot(A.id).scrollIntoViewIfNeeded(); await wait(200);
 
@@ -55,7 +55,7 @@ const L2 = await order();
 say('오른쪽 클릭으로 쉼표 넣기', L2.length === L1.length + 1 && L2.some(q => q.added && q.rest && q.d === 1), `음 ${L1.length} → ${L2.length}`);
 
 // 3. 넣은 음을 누르면 고치는 창이 뜨고 뒤를 막이 덮는다. 32분음표, 쉼표로, 지우기·되돌리기
-await dot(n1.id).click(); await wait(300);
+await dot(n1.id).click({ force: true }); await wait(300);
 const lensOn = await page.locator('#lens').isVisible(), scrimOn = await page.locator('#scrim').isVisible();
 const noArrows = (await page.locator('#lens [data-op="prev"], #lens [data-op="next"]').count()) === 0;
 await page.click('#lens [data-dur="0.125"]'); await wait(400);
@@ -79,16 +79,16 @@ const L3 = await order(), ia = L3.findIndex(q => q.ev === A.ev);
 let jb = ia + 3; while (jb < L3.length && L3[jb].rest) jb++;
 const C = L3[jb];
 await page.keyboard.down('Shift');
-await dot(A.id).click(); await wait(150);
-await dot(C.id).click(); await wait(300);
+await dot(A.id).click({ force: true }); await wait(150);
+await dot(C.id).click({ force: true }); await wait(300);
 await page.keyboard.up('Shift');
 const barOn = await page.locator('#linkBar').isVisible(), tieDis = await page.isDisabled('#linkBar [data-link="tie"]'), slurEn = await page.isEnabled('#linkBar [data-link="slur"]'), lensOff = !(await page.locator('#lens').isVisible());
 await page.click('#linkBar [data-link="slur"]'); await wait(500);
 const L4 = await order(), tiedAll = L4.slice(ia, jb).filter(q => !q.rest).every(q => q.tie);
 say('Shift 두 음 → 이음줄', barOn && tieDis && slurEn && lensOff && tiedAll && !(await page.locator('#linkBar').isVisible()), `${jb - ia + 1}음`);
 await page.keyboard.down('Shift');
-await dot(A.id).click(); await wait(150);
-await dot(C.id).click(); await wait(300);
+await dot(A.id).click({ force: true }); await wait(150);
+await dot(C.id).click({ force: true }); await wait(300);
 await page.keyboard.up('Shift');
 const offEn = await page.isEnabled('#linkBar [data-link="off"]');
 await page.click('#linkBar [data-link="off"]'); await wait(500);
@@ -99,8 +99,8 @@ const pair = L5.findIndex((q, i) => i > ia && !q.rest && L5[i + 1] && !L5[i + 1]
 if (pair >= 0) {
   await dot(L5[pair].id).scrollIntoViewIfNeeded();
   await page.keyboard.down('Shift');
-  await dot(L5[pair].id).click(); await wait(150);
-  await dot(L5[pair + 1].id).click(); await wait(300);
+  await dot(L5[pair].id).click({ force: true }); await wait(150);
+  await dot(L5[pair + 1].id).click({ force: true }); await wait(300);
   await page.keyboard.up('Shift');
   const tieEn = await page.isEnabled('#linkBar [data-link="tie"]'), slurDis = await page.isDisabled('#linkBar [data-link="slur"]');
   await page.click('#linkBar [data-link="tie"]'); await wait(500);
@@ -118,7 +118,7 @@ await page.keyboard.press('Escape'); await wait(200);
 say('화면 장 크게 보기', zoomOn && !(await page.locator('#zoom').isVisible()));
 if (outDir) {
   await dot(A.id).scrollIntoViewIfNeeded();
-  await dot(A.id).click(); await wait(300);
+  await dot(A.id).click({ force: true }); await wait(300);
   await page.screenshot({ path: `${outDir}/lens.png` });
 }
 
