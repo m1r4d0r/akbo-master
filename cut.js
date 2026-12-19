@@ -1869,13 +1869,17 @@
     const perSlide = Math.max(1, opt.lines || 2);
     // 장 나누기: 장마다 장당 줄 수까지 담되, 장은 되도록 구절이 새로 시작하는 줄(단이 바뀌며 노래가 쉬는 곳, 반드시 나누는 자리)에서 바꾼다.
     // 그런 자리가 아닌 데서 바꾸는 값 1.5, 줄이 덜 찬 장은 모자란 줄마다 0.5. 악보에서 앞으로 되돌아가는 자리(뒤로 보낸 2절)에서는 늘 바꾼다
-    const pages = () => {
+    // 줄의 첫 자리들과, 그 줄에서 구절이 새로 시작하는지(장을 바꾸기 좋은 자리).
+    // 앞 줄이 이어지는 말(~와 ~과 ~고 ~며 ~서 ~면 ~니, 조사 의·를·을·에·께·도·로)로 끝나면 단이 바뀌어도 말은 이어진다(존귀와 위엄과 / 능력과 아름다움)
+    const heads = () => {
       const ls = [];
       for (let c = 0; c < N; c++) if (!c || start[c]) ls.push(c);
-      const m = ls.length, back = ls.map((c, j) => j > 0 && sx.list[slots[c].k].bars[0] < sx.list[slots[c - 1].k].bars[0]);
-      // 앞 줄이 이어지는 말(~와 ~과 ~고 ~며 ~서 ~면 ~니, 조사 의·를·을·에·께·도·로)로 끝나면 단이 바뀌어도 말은 이어진다(존귀와 위엄과 / 능력과 아름다움)
       const tail = c => { const t = slots[c - 1]; return [...(t.blob.text || '')][t.q] || ''; };
-      const strong = ls.map((c, j) => j === 0 || (!!hard[c] && !/^[와과고며서면니의를을에께도로]$/.test(tail(c))));
+      return { ls, strong: ls.map((c, j) => j === 0 || (!!hard[c] && !/^[와과고며서면니의를을에께도로]$/.test(tail(c)))) };
+    };
+    const pages = () => {
+      const { ls, strong } = heads();
+      const m = ls.length, back = ls.map((c, j) => j > 0 && sx.list[slots[c].k].bars[0] < sx.list[slots[c - 1].k].bars[0]);
       const g = new Float64Array(m + 1).fill(Infinity), from = new Int32Array(m + 1);
       g[0] = 0;
       for (let j = 1; j <= m; j++) for (let n = 1; n <= perSlide && n <= j; n++) {
@@ -1992,6 +1996,50 @@
       if (!wide.length) break;
       for (const r of wide) tooWide.push([r.from, r.to]);
       layout(); text = write();
+    }
+    // 구절 덩이(장을 바꾸기 좋은 자리 사이)가 장당 줄 수보다 한 줄 많으면(한 단에 세 줄: 나의 모든 호흡 / 온 맘을 다해 / 부르는 노래),
+    // 그 안에서 가장 약한 줄 끝(끊는 값이 가장 큰 곳) 하나를 지워 한 장에 담는다. 합친 줄이 한 줄에 들 때만
+    if (perSlide >= 2) {
+      const { ls, strong } = heads();
+      let changed = false;
+      for (let i = 0; i < ls.length;) {
+        let j = i + 1;
+        while (j < ls.length && !strong[j]) j++;
+        if (j - i === perSlide + 1) {
+          let best = -1;
+          for (let q = i + 1; q < j; q++) {
+            const a = ls[q - 1], b = q + 1 < ls.length ? ls[q + 1] : N;
+            if (!(fits(a, b) || loose(a, b)) || hard[ls[q]] || b - a > 11) continue;
+            if (best < 0 || pen[ls[q]] > pen[ls[best]]) best = q;
+          }
+          if (best >= 0) { start[ls[best]] = 0; changed = true; }
+        }
+        i = j;
+      }
+      if (changed) text = write();
+      // 한 줄짜리 장이 남으면(부르는 노래), 바로 앞 장의 줄들 가운데 가장 약한 줄 끝을 지워 한 줄로 합치고 그 한 줄을 앞 장에 넣는다.
+      // 장 수가 줄 때만 그렇게 한다(나의 모든 호흡 온 맘을 다해 / 부르는 노래)
+      for (let round = 0; round < 8; round++) {
+        const { ls } = heads(), page = pages(), groups = [];
+        for (const c of ls) { if (!groups.length || page.has(c)) groups.push([]); groups[groups.length - 1].push(c); }
+        let done = false;
+        for (let s = 1; s < groups.length && !done; s++) {
+          const P = groups[s - 1];
+          if (groups[s].length !== 1 || P.length < perSlide) continue;
+          let best = -1;
+          for (let q = 1; q < P.length; q++) {
+            const a = P[q - 1], b = q + 1 < P.length ? P[q + 1] : groups[s][0];
+            // 합친 줄이 너무 긴 것(11자 넘게)은 하지 않는다
+            if (!(fits(a, b) || loose(a, b)) || hard[P[q]] || b - a > 11) continue;
+            if (best < 0 || pen[P[q]] > pen[P[best]]) best = q;
+          }
+          if (best < 0) continue;
+          start[P[best]] = 0;
+          const after = pages();
+          if (after.size < page.size) { done = true; text = write(); } else start[P[best]] = 1;
+        }
+        if (!done) break;
+      }
     }
     // 살펴보기(slides.html?debug): 글자 자리마다 끊는 값과 고른 줄 끝
     if (opt.trace) Object.assign(opt.trace, { fits, est, room, preW, glyph, sum: [...sum], tooWide: tooWide.map(r => r.slice()), hard: [...hard], list: sx.list.map((u, k) => ({ k, sys: u.sys, bars: u.bars.join(','), n: u.n, verse: u.verse, link: sx.link[k] })), slots: slots.map((t, c) => ({ c, k: t.k, sys: t.sys, x: Math.round(t.x), ch: [...(t.blob.text || '')][t.q] || '', pen: +pen[c].toFixed(2), start: start[c], hard: hard[c] })) });

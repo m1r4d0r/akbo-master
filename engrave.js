@@ -252,7 +252,8 @@
   // rows 가사 줄 수, first 박자표를 적는 곡의 첫 줄인지, lyr 줄의 가사(음 → 줄마다 글) }
   function measureLine(score, ln, F, width) {
     const fifths = Math.abs(score.fifths), top = topStep(score.clef), first = ln.first;
-    const prefix = 0.8 + 2.6 + (fifths ? 0.4 + 0.95 * fifths : 0) + (first ? 2.4 : 0.6);
+    // 조표는 곡의 첫 줄(첫 장의 첫 줄)에만 적는다. 둘째 줄부터는 음자리표만
+    const prefix = 0.8 + 2.6 + (fifths && first ? 0.4 + 0.95 * fifths : 0) + (first ? 2.4 : 0.6);
     let fixed = prefix, flex = 0;
     // 마디 폭은 가사와 음표 수를 따른다: 글자가 달린 음은 글자 폭만큼, 글자 없이 늘여 부르는 음·쉼표는 좁게(길이가 길어도 조금만 넓게).
     // 가사가 없는 줄(연주 줄)은 음 길이대로 둔다. 줄 끝에 붙인 긴 음 마디(ln.tail)는 음표 하나 자리만 주고 늘이지 않는다
@@ -394,10 +395,31 @@
     const seq = new Map(score.lines.map(l => [l.sys, l.bars.flatMap(sb => sb.parts).flatMap(b => b.ev.map(e => ({ b, e })))]));
     const where = new Map();
     for (const [sys, list] of seq) list.forEach((q, i) => where.set(q.e, { sys, i }));
+    // 줄 첫머리에서 앞 줄의 끝 음을 붙임줄로 이어 받는 음(주님의 뜻— 이 다음 단 첫 마디로 넘어간 것)은 앞 줄 끝으로 옮긴다
+    const flat = out.flat();
+    flat.forEach((ln, i) => {
+      const prev = flat[i - 1], g = ln.frags[0];
+      if (!prev || !g) return;
+      const pg = prev.frags[prev.frags.length - 1], last = pg && pg.ev[pg.ev.length - 1];
+      if (!last) return;
+      // 단을 넘는 붙임줄은 엔진이 놓치기도 한다: 앞 줄이 앞 단의 끝 음에서 끝나고, 이 줄이 가사 없는 음 → 쉼표 → 가사로 시작하면 그 음도 이어 받는 음으로 본다
+      const sysEnd = (() => { const l = score.lines.find(q => q.bars.some(sb => sb.parts.includes(pg.b))); const evs = l ? l.bars.flatMap(sb => sb.parts).flatMap(b => b.ev) : []; return evs[evs.length - 1] === last; })();
+      const sung = e => (ln.lyr.get(e) || []).some(Boolean);
+      let k = 0;
+      while (k < g.ev.length && !g.ev[k].rest && !sung(g.ev[k])) k++;
+      const held = k > 0 && k < g.ev.length && g.ev[k].rest && sysEnd;
+      if (!last.tie && !held) return;
+      const move = [];
+      while (g.ev.length && !g.ev[0].rest && !sung(g.ev[0]) && (g.ev[0].tiedIn || held)) move.push(g.ev.shift());
+      if (!move.length) return;
+      if (!g.ev.length) ln.frags.shift(); else g.start = false;
+      prev.frags.push({ b: g.b, ev: move, start: move[0] === g.b.ev[0], end: move[move.length - 1] === g.b.ev[g.b.ev.length - 1] });
+      prev.moved = (prev.moved || []).concat(move);
+    });
     const used = new Set();
     for (const sl of out) for (const ln of sl) for (const g of ln.frags) for (const e of g.ev) used.add(e);
     for (const sl of out) for (const ln of sl) {
-      ln.tail = new Set();
+      ln.tail = new Set(ln.moved || []);
       const g = ln.frags[ln.frags.length - 1], last = g && g.ev[g.ev.length - 1], at = last && where.get(last);
       if (!at) continue;
       const list = seq.get(at.sys), bars = new Set();
@@ -489,7 +511,7 @@
     }
     c.restore();
     x += 2.6 * sp;
-    const f = score.fifths, shift = score.clef === 'F' ? -14 : 0;
+    const f = L.first ? score.fifths : 0, shift = score.clef === 'F' ? -14 : 0;
     if (f) { x += 0.4 * sp; for (let i = 0; i < Math.abs(f); i++) { const s = (f > 0 ? KEY_SHARP : KEY_FLAT)[i] + shift; drawAcc(c, x + (i + 0.5) * 0.95 * sp, Y(s), f > 0 ? 1 : -1, sp); } x += 0.95 * Math.abs(f) * sp; }
     if (L.first) {
       c.font = `700 ${2.3 * sp}px Georgia, "Times New Roman", serif`; c.textAlign = 'center'; c.textBaseline = 'middle';

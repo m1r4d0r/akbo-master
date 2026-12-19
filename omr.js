@@ -1325,10 +1325,13 @@
       countFlags(s);
       if (!s.flagR.length || s.flagL.length) continue;
       const tip = s.dir > 0 ? s.v.y0 : s.v.y1;
-      const za = Math.min(tip, tip + s.dir * 3.3 * SP) - 0.3 * SP, zb = Math.max(tip, tip + s.dir * 3.3 * SP) + 0.3 * SP;
+      // 꼬리가 머리 높이까지 휘어 내려오는 글꼴도 있다(작은 악보의 굵은 꼬리): 꼬리 자리는 기둥 끝에서 머리 높이까지
+      const hy = s.heads.reduce((a, h) => a + h.y, 0) / s.heads.length, reach = Math.max(3.3 * SP, Math.abs(hy - tip));
+      const za = Math.min(tip, tip + s.dir * reach) - 0.3 * SP, zb = Math.max(tip, tip + s.dir * reach) + 0.3 * SP;
       for (const v of vlines) {
         if (v === s.v || v.isStem || v.st !== s.st) continue;
-        if (!(v.x > s.v.xb && v.x <= s.v.xb + 1.3 * SP && v.y1 >= za && v.y0 <= zb)) continue;
+        // 머리가 큰 글꼴은 꼬리도 길다(머리 치수 HP만큼)
+        if (!(v.x > s.v.xb && v.x <= s.v.xb + 1.3 * Math.max(SP, HP) && v.y1 >= za && v.y0 <= zb)) continue;
         // 꼬리는 기둥과 한 덩어리다
         const idOf = (vv) => { const xc = Math.round(vv.x); for (let y = vv.y0 + 2; y <= vv.y1 - 2; y += 2) { const id = lab[y * W + xc]; if (id) return id; } return 0; };
         const a = idOf(s.v), b2 = idOf(v);
@@ -1434,6 +1437,28 @@
       if (!pick || (pick[0] < 0 && !joinsDown(v, pick[1].y))) continue;
       v.isStem = true;
       stems.push({ v, st: v.st, dir: pick[0], heads: [{ x: pick[1].x, y: pick[1].y, band: pick[1] }], x: v.x });
+    }
+    // 기둥 끝(빔·꼬리가 붙는 쪽)에 붙은 머리는 머리가 아니다(빔 끝의 굵은 잉크): 화음의 머리는 반대쪽 끝에서 이어 쌓인다.
+    // 반대쪽 끝에 진짜 머리가 있고 그 머리에서 2칸 넘게 떨어진, 기둥 끝 0.8칸 안의 머리만 뺀다
+    for (const s of stems) {
+      if (s.heads.length < 2) continue;
+      const tip = s.dir > 0 ? s.v.y0 : s.v.y1, base = s.dir > 0 ? s.v.y1 : s.v.y0;
+      const atBase = s.heads.filter(h => Math.abs(h.y - base) <= 0.8 * HP);
+      if (!atBase.length) continue;
+      s.heads = s.heads.filter(h => !(Math.abs(h.y - tip) <= 0.8 * SP && atBase.every(b => Math.abs(b.y - h.y) > 2 * SP)));
+    }
+    // 빈 머리의 고리 점수: 머리 크기의 타원 둘레 24곳에서 잰 짙기의 평균과 네 사분면 가운데 가장 옅은 쪽의 평균.
+    // 진짜 빈 머리는 둘레가 고르게 짙다. 꼬리·쉼표·마디줄 사이에 생긴 틈은 한쪽이 트여 있다
+    function ringScore(cx, cy) {
+      const rx = 0.6 * HP, ry = 0.4 * HP, q = [0, 0, 0, 0], qn = [0, 0, 0, 0];
+      let s = 0;
+      for (let k = 0; k < 24; k++) {
+        const t = k * Math.PI / 12, x = Math.round(cx + rx * Math.cos(t)), y = Math.round(cy + ry * Math.sin(t));
+        if (x < 0 || x >= W || y < 0 || y >= H) return null;
+        const d = darkAt(x, y), qi = (Math.sin(t) < 0 ? 0 : 2) + (Math.cos(t) < 0 ? 0 : 1);
+        s += d; q[qi] += d; qn[qi]++;
+      }
+      return { mean: s / 24, minQ: Math.min(...q.map((v, i) => v / qn[i])) };
     }
     // 머리 윤곽 가운데에서 잰 밝은 화소 비율(빈 머리는 속이 밝다)
     function lightFrac(cx, cy) {
@@ -1578,7 +1603,7 @@
       }
       return { y0, y1, h: y1 - y0 + 1, cy: (y0 + y1) / 2 };
     }
-    function classify(c, st) {
+    function classify(c, st, K = 1) {
       const tr = trimLines(c, st), td = trimLines(c, st, c.w <= 0.75 * SP && c.h <= 1.0 * SP);
       const w = c.w / SP;
       let h = c.h / SP;
@@ -1592,9 +1617,13 @@
         if (outside && onLine && c.h <= st.t + 2 && c.w >= 1.5 * c.h) return 'other';
         return 'dot';
       }
-      if (h >= 0.28 && h <= 0.82 && w >= 0.8 && w <= 1.9 && sh.fill >= 0.7) return 'block';
-      if (w >= 1.3 && h <= 1.6 && c.area / c.w <= 0.36 * SP) return 'arc';
-      h = tr.h / SP;
+      // K: 쉼표 크기의 배율(보통 1). 작은 악보를 키운 그림에서 머리가 큰 글꼴은 쉼표도 그만큼 크게 번져 있어 머리 치수(HK)로 한 번 더 잰다
+      const kw = w / K;
+      if (h / K >= 0.28 && h <= 0.82 * K && kw >= 0.8 && kw <= 1.9 && sh.fill >= 0.7) return 'block';
+      if (K === 1 && w >= 1.3 && h <= 1.6 && c.area / c.w <= 0.36 * SP) return 'arc';
+      h = tr.h / SP / K;
+      {
+        const w = kw;
       if (w >= 0.5 && w <= 1.95 && h >= 1.3 && h < 2.28 && Math.abs(relY) <= 3.8 && (w <= 1.75 || st.t >= 3)) return 'rest8';
       // 큼직하게 그린 4분쉼표: 오선 한가운데에 서서 위·아래 줄 가까이까지 닿는다
       if (w > 1.75 && w <= 2.1 && h >= 3.2 && h <= 4.0 && Math.abs(relY) <= 0.5 && sh.fill >= 0.3 && sh.fill <= 0.6 && sh.botRatio >= 0.45) return 'rest4';
@@ -1605,6 +1634,7 @@
           if (w >= 1.33) return (h < 3.05 || sh.botRatio < 0.435) ? 'rest16' : 'rest4';
           return (sh.botRatio < 0.435 && h < 3.0) ? 'rest16' : 'rest4';
         }
+      }
       }
       return 'other';
     }
@@ -1814,8 +1844,11 @@
         S.timeHoles = { top: count(st.top, st.mid), bot: count(st.mid, st.bottom), common: S.digits.some(d => d.which === 'common') };
       }
 
-      S.stems = stems.filter(s => s.st === st && s.v.x > S.xStart);
-      S.accs = myAcc.filter(a => !a.key && a.x > S.xStart);
+      // 음자리표·조표 뒤(xStart)보다 앞에 머리가 놓인 것은 음표가 아니다(뭉개진 조표 #의 구멍과 획)
+      S.stems = stems.filter(s => s.st === st && s.v.x > S.xStart && s.heads.some(h => h.x > S.xStart));
+      // 머리와 겹친 임시표는 임시표가 아니다(머리 밑에 붙은 이음줄을 내림표로 본 것): 임시표는 머리 왼쪽에 떨어져 있다
+      const onHead = a => S.stems.some(s2 => s2.heads.some(h => h.x > a.x0 - 0.5 * HP && a.x1 > h.x - 0.2 * HP && Math.abs(h.y - a.y) < SP));
+      S.accs = myAcc.filter(a => !a.key && a.x > S.xStart && !onHead(a));
 
       // 마디줄
       const crosses = v => v.long && v.y0 <= st.top + 0.35 * SP && v.y1 >= st.bottom - 0.35 * SP;
@@ -1969,6 +2002,67 @@
         if (n === 1 && q.rc.h >= 0.7 * HP && q.rc.h <= 1.3 * HP && q.rc.w <= 2.3 * HP && Math.abs(ry - wy) <= 0.45 * SP) wy = ry;
         S.wholes.push({ x: q.h.x, y: wy, pos: st.stepAt(wy) });
       }
+      // 구멍을 못 찾은 빈 머리: 작은 악보를 키운 그림에서는 오선 줄이 빈 머리 한가운데를 지나고 붙임줄·이음줄이 고리에 닿아 구멍이 닫힌 모양으로 남지 않는다.
+      // 다른 기호가 없는 자리에서 회색 그림의 '짙은 고리 + 밝은 속'(오선 줄이 지나는 행은 빼고 잰다)을 찾는다.
+      // 머리 옆에서 머리 높이에 한 끝이 닿는 세로선이 있으면 2분음표(기둥), 없으면 온음표
+      {
+        const rx = 0.6 * HP, ry = 0.4 * HP, half = st.sp / 2;
+        const onLine = y => st.lines.some(ly => Math.abs(ly - y) <= Math.max(1.5, st.t / 2 + 1));
+        const ring = (cx, cy) => {
+          const q = [0, 0, 0, 0], qn = [0, 0, 0, 0];
+          let s = 0;
+          for (let k = 0; k < 24; k++) {
+            const t = k * Math.PI / 12, x = Math.round(cx + rx * Math.cos(t)), y = Math.round(cy + ry * Math.sin(t));
+            if (x < 0 || x >= W || y < 0 || y >= H) return null;
+            const d = darkAt(x, y), qi = (Math.sin(t) < 0 ? 0 : 2) + (Math.cos(t) < 0 ? 0 : 1);
+            s += d; q[qi] += d; qn[qi]++;
+          }
+          return { mean: s / 24, minQ: Math.min(...q.map((v, i) => v / qn[i])) };
+        };
+        const inner = (cx, cy) => {
+          let s = 0, n = 0;
+          for (let dy = -Math.floor(0.4 * ry); dy <= Math.floor(0.4 * ry); dy++) {
+            const y = Math.round(cy + dy);
+            if (onLine(y)) continue;
+            for (let dx = -Math.floor(0.4 * rx); dx <= Math.floor(0.4 * rx); dx++) { s += darkAt(Math.round(cx + dx), y); n++; }
+          }
+          return n >= 3 ? s / n : 1;
+        };
+        const busy = x => S.stems.some(s2 => Math.abs(s2.v.x - x) < 0.9 * HP || s2.heads.some(h => Math.abs(h.x - x) < 1.2 * HP)) ||
+          S.wholes.some(w => Math.abs(w.x - x) < 1.4 * HP) || S.barlines.some(b => x >= b.xa - 0.8 * HP && x <= b.xb + 0.8 * HP) ||
+          // 내림표의 둥근 배, 박자표 C, 낮은음자리표의 머리도 고리처럼 보인다: 조표·임시표 둘레와 단 첫머리(2.5칸)는 빼고
+          accidentals.some(a => a.st === st && x >= a.x0 - 0.8 * HP && x <= a.x1 + 0.8 * HP) || (S.keyEnd && x <= S.keyEnd + 0.8 * HP) || x < S.xStart + 2.5 * SP;
+        const cands = [];
+        for (let x = Math.ceil(S.xStart + 0.8 * HP); x < st.xR - 0.8 * HP; x++) {
+          if (busy(x)) continue;
+          for (let p = -1; p <= 9; p++) {
+            const cy = st.bottom - p * half, r = ring(x, cy);
+            // 둘레가 고르게 짙어야 한다(진짜 빈 머리는 평균 0.85·사분면 최소 0.8 남짓, 조표·쉼표·글자 둘레는 0.7·0.6 아래)
+            if (!r || r.mean < 0.78 || r.minQ < 0.7) continue;
+            const iv = inner(x, cy);
+            if (iv > 0.25) continue;
+            cands.push({ x, y: cy, sc: r.mean - iv });
+          }
+        }
+        cands.sort((a, b) => b.sc - a.sc);
+        const kept = [];
+        for (const c of cands) if (!kept.some(k => Math.abs(k.x - c.x) < 1.4 * HP)) kept.push(c);
+        for (const c of kept) {
+          // 기둥: 머리 오른쪽(올린 기둥)이나 왼쪽(내린 기둥)에서 머리 높이에 한 끝이 닿는 2.4칸 넘는 세로선. 오선을 꽉 채운 마디줄은 빼고
+          let stem = null;
+          for (const v of vlines) {
+            if (v.st !== st || v.isStem || v.len < 2.4 * SP) continue;
+            if (v.y0 <= st.top + 2 && v.y1 >= st.bottom - 2 && Math.abs(v.y0 - st.top) < 0.5 * SP && Math.abs(v.y1 - st.bottom) < 0.5 * SP) continue;
+            const dx = v.x - c.x;
+            if (dx > 0.3 * HP && dx < 1.0 * HP && Math.abs(v.y1 - c.y) <= 0.7 * HP) { stem = { v, dir: 1 }; break; }
+            if (-dx > 0.3 * HP && -dx < 1.0 * HP && Math.abs(v.y0 - c.y) <= 0.7 * HP) { stem = { v, dir: -1 }; break; }
+          }
+          if (stem) {
+            stem.v.isStem = true;
+            S.stems.push({ v: stem.v, st, dir: stem.dir, heads: [{ x: c.x, y: c.y, ring: true, filled: false, fill: 0, pos: st.stepAt(c.y) }], x: stem.v.x, flags: 0, flagR: [], flagL: [], ringed: true });
+          } else S.wholes.push({ x: c.x, y: c.y, pos: st.stepAt(c.y), ringed: true });
+        }
+      }
       const inWhole = c => S.wholes.some(w => Math.abs(c.cx - w.x) <= 1.2 * HP && Math.abs(c.cy - w.y) <= 0.7 * HP);
 
       // 오선을 지우며 위·아래 두 토막으로 갈린 4분쉼표·8분쉼표는 하나로 본다
@@ -1999,7 +2093,9 @@
           if (u && !onBar(u)) S.rests.push({ x: u.cx, x0: u.x0, x1: u.x1, y: u.cy, kind: u.kind, c: u, far: Math.abs(u.cy - st.mid) > 1.1 * SP });
           continue;
         }
-        const k = classify(c, st);
+        let k = classify(c, st);
+        // 머리가 큰 글꼴(HK > 1.25)에서 다른 것으로 남은 덩어리는 머리 치수에 맞춰 쉼표인지 한 번 더 본다(점·호는 그대로)
+        if (k === 'other' && HK > 1.25) { const k2 = classify(c, st, HK); if (k2 === 'block' || k2.startsWith('rest')) k = k2; }
         c.kind = k;
         if (k === 'dot') {
           const rep = S.barlines.some(b => (b.repStart && c.cx > b.xb && c.cx < b.xb + 1.1 * SP) || (b.repEnd && c.cx < b.xa && c.cx > b.xa - 1.1 * SP));
@@ -2180,12 +2276,18 @@
         };
         const far = h => h.pos <= -3.5 || h.pos >= 11.5;
         S.stems = S.stems.filter(s2 => !s2.heads.every(far) || s2.heads.some(h => ledger(h.x, h.pos > 4)));
+        // 다른 음의 기둥 위에 놓인 머리(머리 윤곽으로만 찾은 것)와, 쉼표 바로 오른쪽에 붙은 빈 머리(8분쉼표 갈고리와 옆 줄 사이의 틈)는 음표가 아니다
+        const onOther = (s2, h) => S.stems.some(o => o !== s2 && Math.abs(o.v.x - h.x) < 0.45 * HP && h.y >= o.v.y0 && h.y <= o.v.y1);
+        const byRest = h => S.rests.some(r => h.x > r.x0 && h.x - r.x1 < 0.6 * HP && Math.abs(h.y - r.y) < 1.2 * SP);
+        // 빔 끝(다른 음의 기둥 끝 0.8칸 안)에 놓인 머리 윤곽도 머리가 아니다(굵은 16분 빔의 끝)
+        const atTip = (s2, h) => S.stems.some(o => o !== s2 && Math.abs(o.v.x - h.x) < 1.5 * HP && Math.abs((o.dir > 0 ? o.v.y0 : o.v.y1) - h.y) < 0.8 * SP);
+        S.stems = S.stems.filter(s2 => !s2.heads.every(h => (h.band && (onOther(s2, h) || atTip(s2, h))) || (h.hole && byRest(h))));
         S.wholes = S.wholes.filter(w => !far(w) || ledger(w.x, w.pos > 4));
       }
       out.push(S);
     }
 
-    return { P, W, H, staves, vlines, blobs, holes, stems, accidentals, comps, lab, per: out, darkAt, headH, HK };
+    return { P, W, H, staves, vlines, blobs, holes, stems, accidentals, comps, lab, per: out, darkAt, headH, HK, ringScore };
   }
   /* ================= 7. 악보로 엮기 ================= */
 
@@ -2315,7 +2417,7 @@
           for (const h of e.heads) {
             const dx = h.x - a.x1;
             if (dx < 0.05 * SP || dx > 2.4 * SP + 0.6 * (HP - SP)) continue;
-            if (Math.abs(h.pos - a.pos) > 1.3) continue;
+            if (Math.abs(h.pos - a.pos) > 1.0) continue;
             if (dx < bd) { bd = dx; best = h; }
           }
         }
