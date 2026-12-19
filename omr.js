@@ -3123,6 +3123,10 @@
         if (!bar.events.length || Math.abs(bar.sum - L) < 1e-6) return;
         const edge = bi === 0 || bi === part.bars.length - 1;
         if (edge && bar.sum < L) return; // 못갖춘마디
+        // 단 끝에서 둘로 나뉜 마디(단 끝 마디 + 다음 단 첫 마디 = 한 마디): 둘을 더해 맞으면 고치지 않는다
+        const nb = part.bars[bi + 1], pb = part.bars[bi - 1];
+        if (bar.sum < L && nb && nb.staff !== bar.staff && Math.abs(bar.sum + nb.sum - L) < 1e-6) return;
+        if (bar.sum < L && pb && pb.staff !== bar.staff && Math.abs(bar.sum + pb.sum - L) < 1e-6) return;
         // 사건마다 가능한 다른 길이와 그 대가
         const alts = bar.events.map(e => {
           const out = [];
