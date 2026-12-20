@@ -162,6 +162,7 @@
 .empty {
   display: grid;
   place-items: center;
+  align-content: center;
   height: 100%;
   min-height: 9em;
   box-sizing: border-box;
@@ -173,6 +174,9 @@
   border-radius: 10px;
   background: var(--canvas);
 }
+.empty p { margin: 0; }
+.empty-links { margin-top: 12px !important; font-size: 13px; }
+.empty-links a { color: var(--accent); }
 /* 가사 대본: 한 줄이 악보 한 줄, 빈 줄이 장을 바꾸는 자리다.
    줄이 접히지 않게 해서 글의 줄과 화면의 줄이 늘 같다(왼쪽 여백의 표시가 줄에 맞는다) */
 .lyric { grid-area: lyric; }

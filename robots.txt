@@ -1,0 +1,5 @@
+User-agent: *
+Disallow: /dev/
+Disallow: /engine/
+
+Sitemap: https://akbomaster.com/sitemap.xml

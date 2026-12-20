@@ -1,0 +1,28 @@
+/* 사용법·개인정보 처리방침 같은 읽는 페이지 */
+:root { --canvas: #e9f3f1; --surface: #fff; --line: #cfe2de; --brand: #0b817a; --accent: #0a6e67; --tint: #d6f0eb; --ink: #15302c; --mute: #5a716c; color-scheme: light dark; }
+@media (prefers-color-scheme: dark) { :root { --canvas: #0e1917; --surface: #152421; --line: #2d4540; --accent: #7fdccd; --tint: #17403a; --ink: #e6f4f0; --mute: #a9c0ba; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font: 16px/1.75 system-ui, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; word-break: keep-all; }
+.top { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 12px; padding: 10px 20px; background: #0e2b28; color: #f0fbf8; }
+.top a.brand { display: flex; align-items: center; gap: 10px; color: inherit; text-decoration: none; font-weight: 750; }
+.top svg { width: 30px; height: 30px; }
+.top .go { margin-left: auto; padding: 7px 14px; border-radius: 8px; background: var(--brand); color: #fff; text-decoration: none; font-weight: 700; font-size: 14px; }
+main { max-width: 760px; margin: 0 auto; padding: 28px 20px 60px; }
+h1 { font-family: "Gowun Batang", serif; font-size: 30px; line-height: 1.35; margin: 8px 0 6px; }
+.lead { color: var(--mute); margin: 0 0 24px; }
+h2 { font-size: 21px; margin: 40px 0 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+h3 { font-size: 17px; margin: 22px 0 6px; }
+section.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 4px 22px 14px; margin: 16px 0; }
+section.card h2 { border-top: 0; margin-top: 14px; }
+ol, ul { padding-left: 1.3em; }
+li { margin: 4px 0; }
+a { color: var(--accent); }
+b.k { display: inline-block; padding: 0 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--tint); font-weight: 650; font-size: 14px; }
+table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 15px; }
+th, td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+th { white-space: nowrap; }
+details { border-bottom: 1px solid var(--line); padding: 10px 0; }
+summary { cursor: pointer; font-weight: 700; }
+details p { margin: 8px 0 2px; }
+.toc { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 14px; }
+footer { max-width: 760px; margin: 0 auto; padding: 0 20px 40px; color: var(--mute); font-size: 13px; }
