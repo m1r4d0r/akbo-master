@@ -400,6 +400,13 @@
       else if (/^[A-Za-z]$/.test(b.text) || (i > 0 && /^\d$/.test(b.text))) b.text = '□';
       if (!/[가-힣□]/.test(b.text)) b.skip = true;
     });
+    // 한글을 한 자도 읽지 못한 줄(□뿐)이 곡 끝에 몰려 있으면 맨 밑의 저작권 글 같은 것이다: 빼낸다.
+    // 곡 중간에서 못 읽은 줄은 자리를 지키도록 남긴다(□ 자리에 가사를 적어 넣으면 된다)
+    const rows = model.systems.flatMap(s => s.blobs.map(row => row.filter(b => !b.dash && !b.skip))).filter(r => r.length);
+    const hasHan = r => r.some(b => /[가-힣]/.test(b.text || ""));
+    let last = -1;
+    rows.forEach((r, i) => { if (hasHan(r)) last = i; });
+    if (last >= 0) for (const r of rows.slice(last + 1)) for (const b of r) b.skip = true;
   }
   async function read(model, onProgress, opt) {
     const n = await readAny(model, onProgress, opt);
