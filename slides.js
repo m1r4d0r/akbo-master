@@ -69,7 +69,7 @@
     const model = SheetCut.read(R._A, OMR, R);
     if (!model.bars.length) { say('마디를 찾지 못했습니다.'); return; }
     // 다른 악보를 열면 앞 악보의 제목과 가사는 지운다. 악보를 열기 전에 가사 칸에 붙여 넣은 가사는 그대로 둔다(그 가사대로 장을 만든다)
-    if (st.model) { st.title = ''; $('titleIn').value = ''; }
+    if (st.model) { st.title = yebTitle; $('titleIn').value = yebTitle; }
     const keep = st.model ? '' : st.text;
     stopPlay(true);
     st.model = model; st.R = R; st.keyFix = null; st.keySeen = false; st.multi = []; st.edits = new Map(); st.hist = []; st.nsel = null; st.keys = []; st.cap = cap; st.text = keep; st.pins = {}; st.moves = {}; st.sel = null; st.pick = null; $('lyricIn').value = keep;
@@ -1034,7 +1034,7 @@
     st.done = new Array(n).fill(false);
     $('count').textContent = n ? `${n}장` : '';
     $('tabOut').textContent = n || '';
-    $('save').disabled = $('savePng').disabled = !n;
+    $('save').disabled = $('savePng').disabled = $('saveYeb').disabled = !n;
     // 음표 파일(MusicXML)과 소리(MP3)는 다시 그린 악보(엔진이 읽은 음표)가 있어야 한다
     $('saveXml').disabled = $('saveMp3').disabled = !st.score;
     // 가사 칸 머리: 대본의 줄 수와 악보에서 못 찾은 줄
@@ -1173,7 +1173,7 @@
   async function save(kind) {
     if (!st.plan || !st.list || !st.list.length) return;
     const epoch = st.epoch, what = kind === 'png' ? 'PNG' : 'PPT';
-    const lock = on => { $('save').disabled = $('savePng').disabled = on; };
+    const lock = on => { $('save').disabled = $('savePng').disabled = $('saveYeb').disabled = on; };
     lock(true); say(`${what}를 만드는 중입니다.`);
     while (st.done.some(d => !d)) { await new Promise(r => setTimeout(r, 80)); if (epoch !== st.epoch) { lock(false); return; } }
     const pngs = [];
@@ -1183,14 +1183,48 @@
     }
     const base = st.title.trim().replace(/[\\/:*?"<>|]/g, ' ') || '악보';
     try {
-      if (kind !== 'png') await deliver(SheetPPTX.build(pngs, { bg: st.bg === '#000000' ? '000000' : 'FFFFFF' }), base + '.pptx', TYPES.pptx);
+      if (kind === 'yeb') toYeb(SheetPPTX.build(pngs, { bg: st.bg === '#000000' ? '000000' : 'FFFFFF' }), base, pngs.length);
+      else if (kind !== 'png') await deliver(SheetPPTX.build(pngs, { bg: st.bg === '#000000' ? '000000' : 'FFFFFF' }), base + '.pptx', TYPES.pptx);
       else if (pngs.length === 1) await deliver(pngs[0], base + '.png', TYPES.png);
       else await deliver(SheetPPTX.zip(pngs.map((data, i) => ({ name: `${base} ${String(i + 1).padStart(2, '0')}.png`, data }))), base + ' PNG.zip', TYPES.zip);
-      say(`${pngs.length}장을 ${what}로 받았습니다.`);
+      if (kind !== 'yeb') say(`${pngs.length}장을 ${what}로 받았습니다.`);
     } catch (e) {
       say(e && e.code === 'declined' ? '받기를 취소했습니다.' : `${what}를 받지 못했습니다.`);
     }
     lock(false);
+  }
+  /* ---------- 예배온에서 열었을 때 ----------
+     예배온 Studio가 ?from=yebaeon 으로 이 페이지를 새 탭에 열면, 연 쪽(opener)과 인사를 나눈 뒤에만
+     내보내기에 [예배온 문서로 보내기]가 생기고 광고를 띄우지 않는다(window.AKBO_NO_ADS).
+     보내기는 만든 PPTX를 연 쪽에 postMessage로 넘기고, 예배온이 그것을 PPT 가져오기(악보 용도)로 연다. */
+  const YEB_ORIGINS = ['https://yebaeon.grace-jean-p.workers.dev'];
+  let yeb = null, yebTitle = '';
+  (() => {
+    const q = new URLSearchParams(location.search);
+    if (q.get('from') !== 'yebaeon' || !window.opener) return;
+    const local = q.get('yo');
+    const allowed = YEB_ORIGINS.concat(local && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(local) ? [local] : []);
+    addEventListener('message', e => {
+      if (e.source !== window.opener || !allowed.includes(e.origin) || !e.data || typeof e.data !== 'object') return;
+      if (e.data.type === 'yebaeon-hello') {
+        yeb = { win: e.source, origin: e.origin };
+        window.AKBO_NO_ADS = true;
+        document.body.classList.add('from-yebaeon');
+        $('saveYeb').hidden = false;
+        const t = String(e.data.title || '').slice(0, 80);
+        if (t) { yebTitle = t; if (!st.title.trim()) { st.title = t; $('titleIn').value = t; if (st.plan) replan(); } }
+        say(st.model ? '예배온에서 열었습니다. 다 고친 뒤 내보내기 › 예배온 문서로 보내기를 누르세요.' : '예배온에서 열었습니다. 악보를 올리고, 다 고친 뒤 내보내기 › 예배온 문서로 보내기를 누르세요.');
+      } else if (e.data.type === 'yebaeon-got' && yeb && e.origin === yeb.origin) {
+        say('예배온이 받았습니다. 예배온 탭의 가져오기 창에서 확인하고 [문서 추가]를 누르세요.');
+      }
+    });
+    for (const o of allowed) { try { window.opener.postMessage({ type: 'akbo-hello' }, o); } catch (e) { /* 다른 곳의 창 */ } }
+  })();
+  function toYeb(bytes, title, n) {
+    if (!yeb || yeb.win.closed) { say('예배온 탭이 닫혀 있어 보낼 수 없습니다. PPTX로 받아 예배온의 PPT 가져오기에 넣어 주세요.'); return; }
+    const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    yeb.win.postMessage({ type: 'akbo-pptx', title, slides: n, bytes: buf }, yeb.origin, [buf]);
+    say(`${n}장을 예배온으로 보냈습니다.`);
   }
   const baseName = () => st.title.trim().replace(/[\\/:*?"<>|]/g, ' ') || '악보';
   // MusicXML: 고친 음표(지운 음은 빼고, 넣은 음은 넣고)를 마디 그대로 적는다. 조표는 고른 조표, 빠르기는 재생 막대의 빠르기
@@ -1621,6 +1655,7 @@
   $('titleIn').oninput = e => { st.title = e.target.value; clearTimeout(typing); typing = setTimeout(replan, 350); };
   $('lyricIn').oninput = e => { st.text = e.target.value; clearTimeout(typing); typing = setTimeout(() => { replan(); caret(); }, 200); };
   $('save').onclick = () => { closePops(); save('pptx'); };
+  $('saveYeb').onclick = () => { closePops(); save('yeb'); };
   $('savePng').onclick = () => { closePops(); save('png'); };
   $('saveXml').onclick = () => { closePops(); saveXml(); };
   $('saveMp3').onclick = () => { closePops(); saveMp3(); };

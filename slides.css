@@ -457,3 +457,6 @@ body.playing .bar .play .i-pause { display: block; }
   .info-dlg { width: 100vw; height: 92dvh; margin: auto 0 0; border-radius: 18px 18px 0 0; border-bottom: 0; }
 }
 @media (pointer: coarse) { .empty-sub { display: none; } }
+/* 예배온에서 열었을 때: 보내기 항목을 맨 위에 눈에 띄게 */
+.menu .yeb { border-bottom: 1px solid var(--line); }
+.menu .yeb b { color: var(--brand); }
