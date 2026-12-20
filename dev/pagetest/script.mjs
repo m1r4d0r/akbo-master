@@ -100,7 +100,8 @@ urls.forEach((u, i) => fs.writeFileSync(`${outDir}/s${String(i + 1).padStart(2, 
 await page.screenshot({ path: `${outDir}/page.png` });
 // 좁은 화면에서 가로로 넘치지 않는지
 await page.setViewportSize({ width: 390, height: 800 }); await wait(500);
-say('좁은 화면', await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+const nar = await page.evaluate(() => { const out = []; for (const e of document.querySelectorAll('body *')) { const r = e.getBoundingClientRect(); if (r.right > innerWidth + 1 && r.width > 0) out.push(e.tagName + '.' + e.className + '<' + (e.parentElement && e.parentElement.className) + '> ' + (e.textContent || '').slice(0, 12) + ' ' + Math.round(r.left) + '-' + Math.round(r.right)); } return [document.documentElement.scrollWidth, innerWidth, out.slice(0, 6).join(', ')]; });
+say('좁은 화면', nar[0] <= nar[1] + 1, JSON.stringify(nar));
 console.log(errs.length ? errs.join('\n') : '오류 없음');
 await browser.close();
 site.close();

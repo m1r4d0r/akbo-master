@@ -464,7 +464,9 @@
     const x0 = Math.max(0, Math.round(q.x - 7 * sp)), x1 = Math.min(W - 1, Math.round(q.x + 7 * sp));
     const y0 = Math.max(0, Math.round(q.top - 4.5 * sp)), y1 = Math.min(H - 1, Math.round(q.top + 8.5 * sp));
     const w = x1 - x0 + 1, h = y1 - y0 + 1;
-    const cssW = Math.min(340, innerWidth - 40), k = cssW / w, cssH = Math.round(h * k), dpr = window.devicePixelRatio || 1;
+    // 폰(아래 판)에서는 그림이 화면 높이의 30%를 넘지 않게 줄여 단추가 한눈에 들게 한다
+    const maxW = Math.min(340, innerWidth - 40), maxH = innerWidth <= 700 ? 0.3 * innerHeight : Infinity;
+    const k = Math.min(maxW / w, maxH / h), cssW = Math.round(w * k), cssH = Math.round(h * k), dpr = window.devicePixelRatio || 1;
     const cv = lens.querySelector('canvas');
     cv.width = Math.round(cssW * dpr); cv.height = Math.round(cssH * dpr); cv.style.width = cssW + 'px'; cv.style.height = cssH + 'px';
     const src = new ImageData(w, h);
@@ -694,12 +696,21 @@
     for (const d of $('notes').children) { const r = d.getBoundingClientRect(), v = (x - r.left - r.width / 2) ** 2 + (y - r.top - r.height / 2) ** 2; if (v < bd) { bd = v; best = d; } }
     return best;
   };
+  let tap = null;
+  $('notes').addEventListener('pointerup', e => {
+    const t = tap; tap = null;
+    if (!t || e.pointerType !== 'touch' || Math.hypot(e.clientX - t.x, e.clientY - t.y) > 10 || Date.now() - t.t > 600) return;
+    if (st.nsel !== t.id) choose(t.id); else showLens();
+  });
+  $('notes').addEventListener('pointercancel', () => { tap = null; });
   $('notes').addEventListener('pointerdown', e => {
     // 오른쪽 버튼은 넣기 메뉴(contextmenu)에 맡긴다
     if (e.button !== 0) return;
     const el = e.target.closest('.m-nt') && nearDot(e.clientX, e.clientY), q = el && headOf(el.dataset.id);
     if (!q) return;
     if (e.shiftKey) { e.preventDefault(); if (st.nsel) { st.nsel = null; paintNotes(); } pick2(q); return; }
+    // 손가락: 점 위에서 시작해도 화면을 굴릴 수 있게, 떼었을 때 거의 움직이지 않았으면 그 음을 고른다(높이는 창에서 바꾼다)
+    if (e.pointerType === 'touch') { tap = { id: q.id, x: e.clientX, y: e.clientY, t: Date.now() }; return; }
     if (st.nsel !== q.id) choose(q.id);
     // 화면 화소당 원본 좌표 → 한 음(반 칸)이 몇 화소인지
     grab(e, q, el, q.sp / 2 / (st.model.H / $('page').clientHeight));
@@ -796,6 +807,7 @@
     const bad = st.score ? badBars() : [];
     $('badBtn').hidden = !bad.length || !st.dots;
     $('badBtn').textContent = `고칠 곳 ${bad.length}`;
+    $('tabBad').textContent = bad.length && st.dots ? bad.length : '';
     $('badBtn').title = `박자가 맞지 않는 마디: ${bad.join('·')}. 누르면 차례로 갑니다`;
     $('railBad').textContent = bad.length ? `고칠 곳 ${bad.length}` : '';
   }
@@ -1021,6 +1033,7 @@
     markSlides();
     st.done = new Array(n).fill(false);
     $('count').textContent = n ? `${n}장` : '';
+    $('tabOut').textContent = n || '';
     $('save').disabled = $('savePng').disabled = !n;
     // 음표 파일(MusicXML)과 소리(WAV)는 다시 그린 악보(엔진이 읽은 음표)가 있어야 한다
     $('saveXml').disabled = $('saveWav').disabled = !st.score;
@@ -1028,6 +1041,8 @@
     const sc = st.plan.script, lost = sc ? sc.filter(r => !r.ok).length : 0;
     $('lyrCount').textContent = sc ? `${sc.length}줄` + (lost ? ` · 못 찾은 줄 ${lost}` : '') : '';
     $('lyrCount').classList.toggle('warn', lost > 0);
+    $('tabLyr').textContent = lost ? '!' : '';
+    $('tabLyr').classList.toggle('warn', lost > 0);
     progBox();
     if (!n) say(scripted ? '가사의 줄을 악보에서 하나도 찾지 못했습니다.' : '넣을 마디가 없습니다.'); else report();
     paint(epoch);
@@ -1524,6 +1539,23 @@
   $('tUp').onclick = () => retime(() => { P.tempo = Math.min(200, P.tempo + 4); $('tVal').textContent = P.tempo; });
   $('xDn').onclick = () => retime(() => { P.tr = Math.max(-12, P.tr - 1); $('xVal').textContent = (P.tr > 0 ? '+' : '') + P.tr; });
   $('xUp').onclick = () => retime(() => { P.tr = Math.min(12, P.tr + 1); $('xVal').textContent = (P.tr > 0 ? '+' : '') + P.tr; });
+  // 폰: 빠르기·조옮김은 접어 두고 요약(♩80 · +2)만 보인다
+  const tuneSum = () => { $('tuneSum').textContent = '♩' + P.tempo + (P.tr ? ' · ' + (P.tr > 0 ? '+' : '') + P.tr : ''); };
+  for (const id of ['tDn', 'tUp', 'xDn', 'xUp']) $(id).addEventListener('click', tuneSum);
+  $('tune').onclick = () => { const on = !$('player').classList.contains('more'); $('player').classList.toggle('more', on); $('tune').setAttribute('aria-expanded', String(on)); };
+
+  /* ---------- 폰: 세 칸을 탭으로 하나씩 ---------- */
+  function showTab(t) {
+    $('work').dataset.tab = t;
+    for (const b of $('tabs').children) b.setAttribute('aria-selected', String(b.dataset.tab === t));
+  }
+  $('tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b) showTab(b.dataset.tab); };
+  $('tabs').onkeydown = e => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const list = [...$('tabs').children], i = list.findIndex(b => b.getAttribute('aria-selected') === 'true');
+    const b = list[(i + (e.key === 'ArrowRight' ? 1 : list.length - 1)) % list.length];
+    showTab(b.dataset.tab); b.focus();
+  };
   // 빈칸(스페이스)으로 재생·멈춤(글을 쓰는 칸과 단추 위에서는 그 일대로)
   addEventListener('keydown', e => {
     if (e.code !== 'Space' || e.repeat || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(e.target.tagName) || e.target.isContentEditable) return;
