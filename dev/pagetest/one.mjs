@@ -53,10 +53,16 @@ const settle = () => page.waitForFunction(() => !document.getElementById('save')
 const g0 = await sig();
 await page.click('#faceSeg [data-v="serif"]'); await settle();
 const g1 = await sig();
-await page.click('#noteSeg [data-v="bold"]'); await page.click('#restSeg [data-v="old"]'); await settle();
-const g2 = await sig(), saved = await page.evaluate(() => localStorage.getItem('akbo-look'));
-say('글꼴·음표·쉼표 모양', g1 !== g0 && g2 !== g1 && /serif/.test(saved) && /bold/.test(saved) && /old/.test(saved), saved);
-await page.click('#faceSeg [data-v="gothic"]'); await page.click('#noteSeg [data-v="normal"]'); await page.click('#restSeg [data-v="std"]'); await settle();
+const saved = await page.evaluate(() => localStorage.getItem('akbo-look'));
+// 테두리 스위치: 끄면 장이 달라지고, 다시 켜면 처음과 같다
+await page.click('#tgEdge'); await settle();
+const g2 = await sig(), sw = await page.getAttribute('#tgEdge', 'aria-checked');
+await page.click('#tgEdge'); await settle();
+const g3 = await sig();
+// 슬라이더는 기본값이 가운데
+const mid = await page.evaluate(() => ['sIn', 'fIn'].map(id => { const e = document.getElementById(id); return (+e.value - +e.min) / (+e.max - +e.min); }));
+say('글꼴·테두리 스위치·가운데 기본값', g1 !== g0 && /serif/.test(saved) && sw === 'false' && g2 !== g1 && g3 === g1 && mid.every(v => Math.abs(v - 0.5) < 1e-6) && !(await page.$('#noteSeg, #restSeg, #tgChords')), saved + ' ' + mid);
+await page.click('#faceSeg [data-v="gothic"]'); await settle();
 await page.keyboard.press('Escape'); await wait(100);
 say('장 꾸미기', gearOpen && !(await page.isVisible('#setup')));
 
@@ -94,12 +100,14 @@ const w1 = await page.evaluate(() => document.querySelector('.sheet').offsetWidt
 say('접기·너비', folded[0] && folded[1] < 70 && Math.abs(w0 - 120 - w1) < 8, `접힘 ${folded[1]}px, 너비 ${w0} → ${w1}`);
 await page.evaluate(() => localStorage.clear());
 
-// 7. 내보내기 → 글자 악보로 열기: 읽은 악보가 글자 악보 화면에 열린다
-await page.click('#tgOut'); await page.click('#toListen');
-await page.waitForURL(/listen\.html/, { timeout: 20000 });
-await wait(1500);
-const listen = await page.evaluate(() => ({ title: document.getElementById('title').textContent, notes: document.querySelectorAll('#score .nt').length }));
-say('글자 악보로 열기', listen.notes > 20, JSON.stringify(listen));
+// 7. 내보내기: MusicXML과 WAV
+const { readFileSync } = await import('fs');
+const [dx] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#tgOut').then(() => page.click('#saveXml'))]);
+const xml = readFileSync(await dx.path(), 'utf8');
+const [dw] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#tgOut').then(() => page.click('#saveWav'))]);
+const wav = readFileSync(await dw.path());
+const nNotes = (xml.match(/<note>/g) || []).length;
+say('MusicXML·WAV 받기', nNotes > 20 && /<fifths>/.test(xml) && wav.toString('ascii', 0, 4) === 'RIFF' && wav.length > 44 + 22050 * 2 * 5, `음 ${nNotes}개, ${dx.suggestedFilename()}, WAV ${Math.round(wav.length / 1024)}KB`);
 await page.evaluate(() => localStorage.clear());
 await page.goto(site.url + 'slides.html');
 await page.waitForURL(/index\.html/, { timeout: 10000 });

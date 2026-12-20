@@ -293,10 +293,10 @@
   const lyricsOf = (ln, e) => (ln.lyr ? ln.lyr.get(e) || [] : e.lyr);
   // 줄 하나의 가로 짜임(모두 오선 간격 단위). 줄은 { frags 마디 조각들({ b 마디, ev 그 가운데 넣을 음, start 마디 처음부터인지, end 마디 끝까지인지 }),
   // rows 가사 줄 수, first 박자표를 적는 곡의 첫 줄인지, lyr 줄의 가사(음 → 줄마다 글) }
-  function measureLine(score, ln, F, width) {
+  // head: 장의 윗줄인지. 음자리표와 조표는 장마다 윗줄에만 적는다(아랫줄은 오선만으로 시작한다). 박자표는 곡의 첫 줄에만
+  function measureLine(score, ln, F, width, head) {
     const fifths = Math.abs(score.fifths), top = topStep(score.clef), first = ln.first;
-    // 조표는 곡의 첫 줄(첫 장의 첫 줄)에만 적는다. 둘째 줄부터는 음자리표만
-    const prefix = 0.8 + 2.6 + (fifths && first ? 0.4 + 0.95 * fifths : 0) + (first ? 2.4 : 0.6);
+    const prefix = (head ? 0.8 + 2.6 + (fifths ? 0.4 + 0.95 * fifths : 0) : 0.2) + (first ? 2.4 : 0.6);
     let fixed = prefix, flex = 0;
     // 마디 폭은 가사와 음표 수를 따른다: 글자가 달린 음은 글자 폭만큼(글자가 글처럼 붙어 보이게), 낱말이 바뀌는 자리만 반 글자쯤 띄운다.
     // 글자 없이 늘여 부르는 음·쉼표는 좁게(길이가 길어도 조금만 넓게). 가사 있는 줄은 장 너비에 맞춰 늘이지 않는다(plan).
@@ -335,7 +335,7 @@
       lo = Math.max(lo, y1 + 0.6, e.base < 4 && !up ? y1 + 3.5 : 4);
     }
     const above = Math.max(ln.frags.some(g => g.b.ending) ? 3.4 : 2.2, -hi + 0.4), below = Math.max(1.4, lo - 4 + 0.6);
-    return { ln, first, prefix, fixed, flex, bars, sung, above, below, rows: ln.rows, height: above + 4 + below + ln.rows * F * 1.32 };
+    return { ln, first, head: !!head, prefix, fixed, flex, bars, sung, above, below, rows: ln.rows, height: above + 4 + below + ln.rows * F * 1.32 };
   }
   // 기둥 방향: 머리들이 가운데 줄(세 번째 줄)보다 아래면 위로
   function stemUp(e, clef) {
@@ -344,10 +344,12 @@
     return avg < mid;
   }
 
-  // opt: lines 장당 줄 수, staff 오선 크기(1이 가장 큼), lyric 가사 크기, face 가사 글꼴, titled 첫 장에 제목이 있는지, shift 위아래로 옮길 만큼
+  // opt: lines 장당 줄 수, staff 오선 크기(1이 기본, 0.5~1.5: 가사에 견준 음표의 크기), lyric 가사 크기, face 가사 글꼴, titled 첫 장에 제목이 있는지, shift 위아래로 옮길 만큼
   function plan(score, opt) {
     opt = opt || {};
-    const per = Math.max(1, Math.min(4, opt.lines || 2)), F = 1.5 * (opt.lyric || 1.6), width = opt.measure || measureWith(opt.face || FACE);
+    // 오선 크기를 바꾸면 가사 글자에 견준 오선의 크기가 바뀐다(가사는 오선 간격 단위로 재므로 그만큼 나눈다)
+    const staff = Math.max(0.5, Math.min(1.5, +opt.staff || 1));
+    const per = Math.max(1, Math.min(4, opt.lines || 2)), F = 1.5 * (opt.lyric || 2) / staff, width = opt.measure || measureWith(opt.face || FACE);
     // 빔의 기둥 방향은 무리 전체로 정한다
     for (const b of score.bars) for (const e of b.ev) if (e.beam && e.beam.up == null) {
       const hs = e.beam.list.flatMap(q => q.heads.map(h => h.s)), mid = topStep(score.clef) - 4;
@@ -360,10 +362,10 @@
       groups = [];
       for (let i = 0; i < all.length; i += per) groups.push(all.slice(i, i + per));
     }
-    const pages = groups.map(g => g.map(ln => measureLine(score, ln, F, width)));
+    const pages = groups.map(g => g.map((ln, li) => measureLine(score, ln, F, width, li === 0)));
     // 오선 간격(화소): 모든 장이 같은 크기가 되도록, 가장 빡빡한 장과 줄에 맞춘다
     const GAP = 1.8, availW = OUT_W - 2 * MX;
-    let sp = 40 * (opt.staff || 1);
+    let sp = 40 * staff;
     pages.forEach((pg, p) => {
       const availH = OUT_H - (p === 0 && opt.titled ? TITLE_TOP : TOP) - BOTTOM;
       const h = pg.reduce((a, l) => a + l.height, 0) + GAP * (pg.length - 1);
@@ -392,11 +394,11 @@
         });
         const row0 = y0 + (4 + l.below) * sp;
         y += (l.height + GAP) * sp;
-        return { src: l, y0, x0: left, x1: x, bars, rowY: r => row0 + (r + 0.86) * F * 1.32 * sp, first: l.first };
+        return { src: l, y0, x0: left, x1: x, bars, rowY: r => row0 + (r + 0.86) * F * 1.32 * sp, first: l.first, head: l.head };
       });
       return { lines: placed, boxes, key: 'E' + p };
     });
-    const pl = { engraved: true, sp, F, face: opt.face || FACE, weight: opt.weight || 700, style: opt.style || null, pages: out, slides: out.map(pg => pg.lines.map((ln, i) => ({ key: pg.key + '.' + i }))), bad: score.bad };
+    const pl = { engraved: true, sp, F, face: opt.face || FACE, weight: opt.weight || 700, pages: out, slides: out.map(pg => pg.lines.map((ln, i) => ({ key: pg.key + '.' + i }))), bad: score.bad };
     // 대본대로 짠 것이면 잘라 쓰기의 대본 정보(줄마다 찾은 자리, 장 번호)를 그대로 넘긴다: 원본 위 구간 표시와 줄 고르기·장 옮기기에 쓴다
     if (opt.script) Object.assign(pl, { slides: opt.script.slides, script: opt.script.script, tracks: opt.script.tracks });
     return pl;
@@ -494,9 +496,9 @@
   function pageKey(pl, p) {
     const pg = pl.pages[p];
     if (!pg) return '';
-    let k = pl.sp.toFixed(3) + '|' + pl.F + '|' + pl.face + '|' + pl.weight + '|' + JSON.stringify(pl.style || '');
+    let k = pl.sp.toFixed(3) + '|' + pl.F + '|' + pl.face + '|' + pl.weight;
     for (const L of pg.lines) {
-      k += '#' + L.y0.toFixed(1) + (L.first ? 'f' : '') + L.src.rows;
+      k += '#' + L.y0.toFixed(1) + (L.first ? 'f' : '') + (L.head ? 'h' : '') + L.src.rows;
       for (const B of L.bars) {
         k += '|' + B.b.n + (B.start ? 's' : '') + (B.end ? 'e' : '') + B.x1.toFixed(1) + (B.b.repStart ? 'R' : '') + (B.sig ? 'T' + B.b.meter : '') + (B.b.repEnd ? 'r' : '') + (B.b.final ? 'F' : '') + B.b.ending;
         for (const q of B.ev) {
@@ -522,12 +524,10 @@
 
   /* ---------- 3. 그리기 ---------- */
   // 한 장을 그려 잉크의 짙기(0~1, 1920×1080)를 돌려준다. 바탕색·테두리는 SheetCut.compose가 입힌다
-  // 그리는 모양(plan의 style: { notes: 'normal'|'bold'|'round', rest: 'std'|'old' }). 그릴 때마다 정한다
-  let STY = { bold: 1, head: 1, round: false, oldRest: false };
-  const styleOf = st => ({ bold: st && st.notes === 'bold' ? 1.55 : 1, head: st && st.notes === 'bold' ? 1.1 : 1, round: !!(st && st.notes === 'round'), oldRest: !!(st && st.rest === 'old') });
+  // 음표는 굵게 그린다(기둥·덧줄 굵기 bold배, 머리 head배)
+  const STY = { bold: 1.55, head: 1.1 };
   function render(score, pl, index, opt) {
     opt = opt || {};
-    STY = styleOf(pl.style);
     const cv = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(OUT_W, OUT_H) : Object.assign(document.createElement('canvas'), { width: OUT_W, height: OUT_H });
     const c = cv.getContext('2d', { willReadFrequently: true });
     c.fillStyle = c.strokeStyle = '#000';
@@ -579,12 +579,13 @@
     const seen = new Set();
     for (const q of all) if (q.e.beam && !seen.has(q.e.beam)) { seen.add(q.e.beam); drawBeam(c, q.e.beam, all, sp, Y, top); }
     // 오선
-    c.lineWidth = Math.max(1.2, 0.11 * sp * (STY.bold > 1 ? 1.3 : 1));
+    c.lineWidth = Math.max(1.2, 0.11 * sp * 1.3);
     for (let k = 0; k < 5; k++) { const y = Math.round(y0 + k * sp) + 0.5; c.beginPath(); c.moveTo(L.x0, y); c.lineTo(xEnd, y); c.stroke(); }
-    // 음자리표·조표·박자표
+    // 음자리표·조표(장의 윗줄에만)·박자표(곡의 첫 줄에만)
     let x = L.x0 + 0.8 * sp;
     c.save();
-    if (score.clef === 'F') {
+    if (!L.head) { /* 아랫줄: 음자리표·조표 없이 오선으로 시작한다 */ }
+    else if (score.clef === 'F') {
       c.translate(x, y0); c.scale(sp / 10, sp / 10); c.lineWidth = 3.4; c.lineCap = 'round'; c.stroke(new Path2D(FCLEF_D));
       c.beginPath(); c.arc(6, 12, 3.2, 0, 7); c.arc(27, 5, 2, 0, 7); c.fill(); c.beginPath(); c.arc(27, 15, 2, 0, 7); c.fill();
     } else {
@@ -592,8 +593,8 @@
       c.beginPath(); c.arc(9.5, 68, 2.6, 0, 7); c.fill();
     }
     c.restore();
-    x += 2.6 * sp;
-    const f = L.first ? score.fifths : 0, shift = score.clef === 'F' ? -14 : 0;
+    x = L.head ? x + 2.6 * sp : L.x0 + 0.2 * sp;
+    const f = L.head ? score.fifths : 0, shift = score.clef === 'F' ? -14 : 0;
     if (f) { x += 0.4 * sp; for (let i = 0; i < Math.abs(f); i++) { const s = (f > 0 ? KEY_SHARP : KEY_FLAT)[i] + shift; drawAcc(c, x + (i + 0.5) * 0.95 * sp, Y(s), f > 0 ? 1 : -1, sp); } x += 0.95 * Math.abs(f) * sp; }
     if (L.first) {
       c.font = `700 ${2.3 * sp}px Georgia, "Times New Roman", serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
@@ -663,9 +664,8 @@
   }
 
   function drawHead(c, x, y, sp, hollow, whole) {
-    c.save(); c.translate(x, y); c.rotate(whole || STY.round ? 0 : -0.35);
-    // 둥근 머리: 기울이지 않고 덜 납작하게
-    const rx = (whole ? 0.8 : STY.round ? 0.56 : 0.64) * sp * STY.head, ry = (STY.round && !whole ? 0.5 : 0.44) * sp * STY.head;
+    c.save(); c.translate(x, y); c.rotate(whole ? 0 : -0.35);
+    const rx = (whole ? 0.8 : 0.64) * sp * STY.head, ry = 0.44 * sp * STY.head;
     c.beginPath(); c.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2); c.fill();
     if (hollow) {
       c.globalCompositeOperation = 'destination-out';
@@ -754,16 +754,21 @@
     c.save(); c.translate(x, m); c.scale(sp, sp); c.lineCap = 'round'; c.lineJoin = 'round';
     if (e.base >= 4) c.fillRect(-0.6, -1, 1.2, 0.5);
     else if (e.base >= 2) c.fillRect(-0.6, -0.5, 1.2, 0.5);
-    else if (e.base >= 1 && STY.oldRest) {
-      // 옛 모양 4분쉼표: 8분쉼표를 좌우로 뒤집은 꼴(옛 찬송가 악보)
-      c.scale(-1, 1); c.lineWidth = 0.15 * STY.bold;
-      c.beginPath(); c.moveTo(0.45, -0.75); c.lineTo(-0.15, 1.25); c.stroke();
-      c.beginPath(); c.arc(-0.3, -0.7, 0.26, 0, 7); c.fill();
-      c.beginPath(); c.moveTo(-0.3, -0.55); c.quadraticCurveTo(0.1, -0.4, 0.45, -0.78); c.stroke();
-      c.scale(-1, 1);
-    }
     else if (e.base >= 1) {
-      c.lineWidth = 0.3 * STY.bold; c.beginPath(); c.moveTo(-0.25, -1.5); c.lineTo(0.4, -0.65); c.lineTo(-0.25, 0.15); c.lineTo(0.4, 0.95); c.quadraticCurveTo(-0.45, 0.65, -0.05, 1.5); c.stroke();
+      // 4분쉼표: 가는 획(↘) → 굵은 몸통(↙) → 가는 획(↘) → 아래의 c자 갈고리. 인쇄 악보의 글꼴 모양을 따라 면으로 채운다
+      c.beginPath();
+      c.moveTo(-0.10, -1.60);
+      c.quadraticCurveTo(0.22, -1.20, 0.56, -0.78);
+      c.quadraticCurveTo(0.22, -0.36, 0.04, 0.02);
+      c.quadraticCurveTo(0.34, 0.28, 0.50, 0.62);
+      c.quadraticCurveTo(0.02, 0.42, -0.20, 0.80);
+      c.quadraticCurveTo(-0.40, 1.18, 0.24, 1.54);
+      c.quadraticCurveTo(-0.02, 1.18, 0.06, 0.98);
+      c.quadraticCurveTo(0.16, 0.78, 0.40, 0.78);
+      c.quadraticCurveTo(0.02, 0.32, -0.44, -0.18);
+      c.quadraticCurveTo(-0.22, -0.60, 0.20, -1.04);
+      c.quadraticCurveTo(-0.02, -1.30, -0.24, -1.52);
+      c.closePath(); c.fill();
     } else {
       const n = e.base === 0.5 ? 1 : e.base === 0.25 ? 2 : 3;
       c.lineWidth = 0.13 * STY.bold;

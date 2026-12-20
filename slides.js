@@ -9,7 +9,7 @@
   // pins: 사람이 잡아 준 구간(줄 이름표 → { from, to }), sel: 고른 줄의 이름표, pick: 구간을 잡는 중에 먼저 누른 글자 자리,
   // cap: 쪽이 많아 뒤쪽을 읽지 않았을 때 그 알림,
   // staff: 오선 크기(1이 가장 큰 것, 가사 글자의 크기는 따라 줄지 않는다), shift: 줄 전체를 위아래로 옮긴 만큼(1080 높이에서의 화소, 아래가 +)
-  const st = { reading: null, model: null, lines: 2, lyric: 1.6, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '', R: null, score: null, edits: new Map(), hist: [], nsel: null, keys: [], keyFix: null, keySeen: false, dots: true, multi: [], ins: null, face: 'gothic', noteSty: 'normal', restSty: 'std' };
+  const st = { reading: null, model: null, lines: 2, lyric: 2, staff: 1, shift: 0, chords: false, edge: true, invert: false, bg: '#ffffff', title: '', text: '', pins: {}, moves: {}, sel: null, pick: null, plan: null, epoch: 0, done: [], list: [], cap: '', R: null, score: null, edits: new Map(), hist: [], nsel: null, keys: [], keyFix: null, keySeen: false, dots: true, multi: [], ins: null, face: 'gothic' };
   const say = t => { $('msg').textContent = t || ''; };
   // 시험 도구가 들여다볼 수 있게(주소에 ?debug가 있을 때만)
   if (/[?&]debug\b/.test(location.search)) self.__akbo = st;
@@ -974,7 +974,7 @@
     // 시험용: 주소에 ?cut이 있으면 늘 원본을 오려 붙인다(오려 붙이기 경로를 시험하는 데 쓴다)
     st.fallback = !!st.score && (FORCE_CUT || !total || (total - st.score.bad.length) / total < 0.7);
     if (st.score && !st.fallback) {
-      const o = { lines: st.lines, staff: st.staff, lyric: st.lyric, face: LYRIC_FACE, weight: LYRIC_W, style: { notes: st.noteSty, rest: st.restSty }, measure, titled: !!st.title.trim(), shift: st.shift };
+      const o = { lines: st.lines, staff: st.staff, lyric: st.lyric, face: LYRIC_FACE, weight: LYRIC_W, measure, titled: !!st.title.trim(), shift: st.shift };
       // 가사 대본이 있으면 잘라 쓰기와 같은 방법으로 줄마다 원본의 구간을 찾고, 그 구간의 음표를 한 줄로 그려 대본 글자를 놓는다
       if (st.text.trim() && !st.reading) o.script = SheetCut.planScript(st.model, { text: st.text, lines: st.lines, lyric: st.lyric, staff: st.staff, chords: st.chords, measure, pins: st.pins });
       st.plan = SheetEngrave.plan(st.score, o);
@@ -1022,7 +1022,8 @@
     st.done = new Array(n).fill(false);
     $('count').textContent = n ? `${n}장` : '';
     $('save').disabled = $('savePng').disabled = !n;
-    $('toListen').disabled = !st.R;
+    // 음표 파일(MusicXML)과 소리(WAV)는 다시 그린 악보(엔진이 읽은 음표)가 있어야 한다
+    $('saveXml').disabled = $('saveWav').disabled = !st.score;
     // 가사 칸 머리: 대본의 줄 수와 악보에서 못 찾은 줄
     const sc = st.plan.script, lost = sc ? sc.filter(r => !r.ok).length : 0;
     $('lyrCount').textContent = sc ? `${sc.length}줄` + (lost ? ` · 못 찾은 줄 ${lost}` : '') : '';
@@ -1176,6 +1177,49 @@
     }
     lock(false);
   }
+  const baseName = () => st.title.trim().replace(/[\\/:*?"<>|]/g, ' ') || '악보';
+  // MusicXML: 고친 음표(지운 음은 빼고, 넣은 음은 넣고)를 마디 그대로 적는다. 조표는 고른 조표, 빠르기는 재생 막대의 빠르기
+  async function saveXml() {
+    if (!st.score || !window.GarakExport) return;
+    const sc = st.score, [beats, unit] = sc.meter, bars = sc.src;
+    const song = {
+      meta: { title: st.title.trim(), fifths: sc.fifths, beats, unit, tempo: P.tempo, first: 1 },
+      barLen: sc.L, nBars: bars.length,
+      flags: bars.map((b, i) => ({ repStart: !!b.repStart, repEnd: !!b.repEnd, final: !!b.final || i === bars.length - 1, volta: b.ending || 0, voltaStart: !!b.ending && (i === 0 || bars[i - 1].ending !== b.ending) })),
+      parts: [{ clef: sc.clef, bars: bars.map(b => {
+        const ev = b.all.filter(e => !e.del);
+        return { len: ev.reduce((a, e) => a + e.d, 0), notes: ev.map(e => ({ dur: e.d, rest: !!e.rest, tie: !!e.tie, heads: e.rest ? [] : e.heads.map(h => ({ step: h.s, alt: h.alt || 0, acc: h.show != null, midi: midiOf(h) })) })) };
+      }) }]
+    };
+    try { await deliver(new TextEncoder().encode(GarakExport.musicXML(song)), baseName() + '.musicxml', 'application/vnd.recordare.musicxml+xml'); say('MusicXML로 받았습니다. MuseScore 같은 악보 프로그램에서 열 수 있습니다.'); }
+    catch (e) { say(e && e.code === 'declined' ? '받기를 취소했습니다.' : 'MusicXML을 받지 못했습니다.'); }
+  }
+  // WAV: 재생과 같은 소리를 지금 빠르기·옮긴 조로 처음부터 끝까지 적는다(22.05kHz 한 소리길, 16비트)
+  async function saveWav() {
+    const list = events();
+    if (!list.length) return;
+    const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (!OAC) { say('이 브라우저에서는 소리 파일을 만들 수 없습니다.'); return; }
+    say('소리 파일을 만드는 중입니다.');
+    const rate = 22050, secs = P.total * spb() + 1, ctx = new OAC(1, Math.ceil(secs * rate), rate);
+    for (const e of list) {
+      if (e.rest || e.lead) continue;
+      const vol = 0.16 / Math.sqrt(e.hs.length);
+      for (const h of e.hs) voice(midiOf(h) + P.tr, 0.05 + e.beat * spb(), e.len * spb(), vol, ctx);
+    }
+    const buf = await ctx.startRendering(), d = buf.getChannelData(0);
+    let peak = 0;
+    for (let i = 0; i < d.length; i++) peak = Math.max(peak, Math.abs(d[i]));
+    const gain = peak > 0 ? Math.min(4, 0.9 / peak) : 1;
+    const out = new DataView(new ArrayBuffer(44 + d.length * 2));
+    const str = (o, t) => { for (let i = 0; i < t.length; i++) out.setUint8(o + i, t.charCodeAt(i)); };
+    str(0, 'RIFF'); out.setUint32(4, 36 + d.length * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+    out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true); out.setUint32(24, rate, true);
+    out.setUint32(28, rate * 2, true); out.setUint16(32, 2, true); out.setUint16(34, 16, true); str(36, 'data'); out.setUint32(40, d.length * 2, true);
+    for (let i = 0; i < d.length; i++) out.setInt16(44 + i * 2, Math.max(-1, Math.min(1, d[i] * gain)) * 32767, true);
+    try { await deliver(new Uint8Array(out.buffer), baseName() + '.wav', 'audio/wav'); say(`소리 파일(${Math.round(secs)}초)을 받았습니다.`); }
+    catch (e) { say(e && e.code === 'declined' ? '받기를 취소했습니다.' : '소리 파일을 받지 못했습니다.'); }
+  }
   // 파일 건네기: 아티팩트 안에서는 그쪽의 받기 창으로, 그 밖에서는 브라우저 내려받기로
   async function deliver(bytes, name, type) {
     let dl = null;
@@ -1207,12 +1251,12 @@
     $('out').style.setProperty('--bg', st.bg);
     replan();
   };
-  const toggle = (id, key) => { $(id).onclick = () => { st[key] = !st[key]; $(id).setAttribute('aria-pressed', String(st[key])); replan(); }; };
-  toggle('tgChords', 'chords'); toggle('tgEdge', 'edge');
-  // 가사 글꼴·음표 모양·쉼표 모양: 고른 것을 기억해 두고, 글꼴은 받은 뒤에 폭을 다시 재어 짠다
+  // 테두리: 스위치(role=switch)
+  $('tgEdge').onclick = () => { st.edge = !st.edge; $('tgEdge').setAttribute('aria-checked', String(st.edge)); replan(); };
+  // 가사 글꼴: 고른 것을 기억해 두고, 글꼴은 받은 뒤에 폭을 다시 재어 짠다
   const LOOK = 'akbo-look';
   const segPick = (id, v) => { for (const b of $(id).children) b.setAttribute('aria-pressed', String(b.dataset.v === v)); };
-  const saveLook = () => { try { localStorage.setItem(LOOK, JSON.stringify({ face: st.face, notes: st.noteSty, rest: st.restSty })); } catch (e) { /* 저장소를 못 쓰는 곳 */ } };
+  const saveLook = () => { try { localStorage.setItem(LOOK, JSON.stringify({ face: st.face })); } catch (e) { /* 저장소를 못 쓰는 곳 */ } };
   function setFace(v, quiet) {
     if (!FACES[v]) return;
     st.face = v; [LYRIC_FACE, LYRIC_W] = FACES[v]; segPick('faceSeg', v);
@@ -1221,12 +1265,8 @@
     if (!quiet) saveLook();
   }
   $('faceSeg').onclick = e => { const b = e.target.closest('[data-v]'); if (b) setFace(b.dataset.v); };
-  $('noteSeg').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; st.noteSty = b.dataset.v; segPick('noteSeg', st.noteSty); saveLook(); replan(); };
-  $('restSeg').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; st.restSty = b.dataset.v; segPick('restSeg', st.restSty); saveLook(); replan(); };
   try {
     const L = JSON.parse(localStorage.getItem(LOOK) || '{}');
-    if (L.notes) { st.noteSty = L.notes; segPick('noteSeg', L.notes); }
-    if (L.rest) { st.restSty = L.rest; segPick('restSeg', L.rest); }
     if (L.face && L.face !== 'gothic') setFace(L.face, true);
   } catch (e) { /* 저장소를 못 쓰는 곳 */ }
   $('tgDots').onclick = () => { st.dots = !st.dots; $('tgDots').setAttribute('aria-pressed', String(st.dots)); if (!st.dots) st.nsel = null; paintNotes(); };
@@ -1257,15 +1297,6 @@
     e.stopImmediatePropagation();
     closePops(); $(open[0]).focus();
   }, true);
-  $('toListen').onclick = () => {
-    if (!st.R) return;
-    closePops();
-    try {
-      const text = OMR.toText(st.R, { title: st.title.trim() || '악보' });
-      localStorage.setItem('garak-text-2', text);
-    } catch (e) { say('글자 악보로 옮기지 못했습니다.'); return; }
-    location.href = 'listen.html';
-  };
 
   /* ---------- 세 칸: 악보 칸 접기와 칸 너비 ---------- */
   const work = $('work'), COLS = 'akbo-cols';
@@ -1366,8 +1397,10 @@
   }
   const spb = () => 60 / P.tempo;
   const nowBeat = () => (P.on && audioCtx ? (audioCtx.currentTime - P.t0) / spb() : P.pos);
-  function voice(midi, t, dur, vol) {
-    const o = audioCtx.createOscillator(), o2 = audioCtx.createOscillator(), g = audioCtx.createGain();
+  // ctx를 주면(소리 파일로 받을 때의 OfflineAudioContext) 그쪽에 낸다
+  function voice(midi, t, dur, vol, ctx) {
+    const ac = ctx || audioCtx;
+    const o = ac.createOscillator(), o2 = ac.createOscillator(), g = ac.createGain();
     o.type = 'triangle'; o2.type = 'sine';
     o.frequency.value = o2.frequency.value = 440 * Math.pow(2, (midi - 69) / 12);
     const end = t + Math.max(0.08, dur - 0.03);
@@ -1376,9 +1409,9 @@
     g.gain.exponentialRampToValueAtTime(vol * 0.55, t + Math.min(0.25, dur * 0.5));
     g.gain.setValueAtTime(vol * 0.55, Math.max(t + 0.02, end - 0.05));
     g.gain.exponentialRampToValueAtTime(0.0001, end);
-    o.connect(g); o2.connect(g); g.connect(audioCtx.destination);
+    o.connect(g); o2.connect(g); g.connect(ac.destination);
     o.start(t); o2.start(t); o.stop(end + 0.02); o2.stop(end + 0.02);
-    P.nodes.push(o, o2);
+    if (!ctx) P.nodes.push(o, o2);
   }
   function startPlay(from) {
     const list = events();
@@ -1506,8 +1539,12 @@
   $('lUp').onclick = () => setLines(st.lines + 1);
   // 슬라이더: 끄는 동안에는 숫자만 바꾸고, 잠깐 멈추면 장을 다시 짠다
   let sliding = 0;
+  // 미끄럼대: 기본값(value 속성)이 가운데 눈금이다. 두 번 누르면 기본값으로 돌아간다
   const slider = (id, out, show, set) => {
-    $(id).oninput = e => { const v = +e.target.value; set(v); $(out).textContent = show(v); clearTimeout(sliding); sliding = setTimeout(replan, 120); };
+    const el = $(id), def = +el.defaultValue;
+    const go = v => { el.value = v; set(v); $(out).textContent = show(v); clearTimeout(sliding); sliding = setTimeout(replan, 120); };
+    el.oninput = () => go(+el.value);
+    el.ondblclick = () => go(def);
   };
   slider('sIn', 'sVal', v => v + '%', v => { st.staff = v / 100; });
   slider('fIn', 'fVal', v => v.toFixed(1), v => { st.lyric = v; });
@@ -1515,6 +1552,8 @@
   let typing = 0;
   $('titleIn').oninput = e => { st.title = e.target.value; clearTimeout(typing); typing = setTimeout(replan, 350); };
   $('lyricIn').oninput = e => { st.text = e.target.value; clearTimeout(typing); typing = setTimeout(() => { replan(); caret(); }, 200); };
-  $('save').onclick = () => save('pptx');
-  $('savePng').onclick = () => save('png');
+  $('save').onclick = () => { closePops(); save('pptx'); };
+  $('savePng').onclick = () => { closePops(); save('png'); };
+  $('saveXml').onclick = () => { closePops(); saveXml(); };
+  $('saveWav').onclick = () => { closePops(); saveWav(); };
 })();

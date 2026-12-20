@@ -14,7 +14,7 @@ for (const [name, w, h] of [['wide', 1280, 860], ['phone', 390, 800]]) {
   const page = await browser.newPage({ viewport: { width: w, height: h }, acceptDownloads: true });
   page.on('console', m => { if (m.type() === 'error' && !/fonts\.googleapis|ERR_/.test(m.text())) errs.push(name + ': ' + m.text()); });
   page.on('pageerror', e => errs.push(name + ' pageerror: ' + e.message));
-  await page.goto(site.url + 'index.html');
+  await page.goto(site.url + 'index.html?debug');
   await page.setInputFiles('#pick', img);
   await page.waitForFunction(() => document.querySelectorAll('#out .slide').length > 0, null, { timeout: 60000 });
   const info = async () => page.evaluate(() => ({
@@ -51,9 +51,14 @@ for (const [name, w, h] of [['wide', 1280, 860], ['phone', 390, 800]]) {
     const b2 = await box(1), f2 = await firstLine();
     console.log('  위아래', b1[0] - b0[0] === 60 && b1[1] - b0[1] === 60 && b2[0] < b0[0] && b2[0] >= 0 && f2 >= 196 ? '통과' : '실패', JSON.stringify([b0, b1, b2, f2]));
     await set('yIn', 0);
+    // 오선 크기는 가사에 견준 음표의 크기: 70%면 오선 간격이 줄고, 130%면 는다(가사 글자 크기는 거의 그대로)
+    const spNow = () => page.evaluate(() => { const p = self.__akbo.plan; return p.engraved ? [p.sp, p.sp * p.F] : [p.scale || 0, 0]; });
+    const s0 = await spNow();
     await set('sIn', 70);
-    const b3 = await box(1), i3 = await info();
-    console.log('  오선 70%', i3.lost === 0 && b3[1] - b3[0] < b0[1] - b0[0] ? '통과' : '실패', JSON.stringify([b3, i3.slides, i3.lost]));
+    const s1 = await spNow(), i3 = await info();
+    await set('sIn', 130);
+    const s2 = await spNow();
+    console.log('  오선 70%·130%', i3.lost === 0 && s1[0] < s0[0] && s2[0] > s0[0] ? '통과' : '실패', JSON.stringify([s0, s1, s2].map(v => v.map(x => Math.round(x * 10) / 10))));
     await set('sIn', 100);
     // 검은 바탕을 고르면 악보의 획이 흰색으로 바뀐다(획의 화소 수는 그대로)
     const tone = () => page.evaluate(() => { const c = document.querySelectorAll('#out .slide canvas')[1]; const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let k = 0, w = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 250) { if (d[i] < 40) k++; else if (d[i] > 215) w++; } return [k, w]; });
@@ -67,7 +72,7 @@ for (const [name, w, h] of [['wide', 1280, 860], ['phone', 390, 800]]) {
     await page.waitForTimeout(900);
     const t2 = await tone();
     console.log('  검은 바탕', Math.abs(t1[1] - t0[0]) < 0.02 * t0[0] && Math.abs(t1[0] - t0[1]) < 0.02 * t0[1] && t2[0] === t0[0] ? '통과' : '실패', JSON.stringify([t0, t1, t2]));
-    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#save')]);
+    const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#tgOut').then(() => page.click('#save'))]);
     await dl.saveAs(outFile);
     console.log('  받은 파일', dl.suggestedFilename() === '시험 제목.pptx' ? '통과' : '실패', dl.suggestedFilename(), fs.statSync(outFile).size, '바이트');
     // PNG 받기: 여러 장이면 ZIP 한 개에 장마다 1920×1080 PNG

@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="slides.css">
 </head>
 <body class="cutting">
-<!-- 한 화면 작업대: 위 띠(상표 · 제목 · 조표 · 가져오기 · 내보내기 · 꾸미기 · PPT 받기) / 악보 · 가사 · 화면 장 세 칸 / 아래 재생 막대 -->
+<!-- 한 화면 작업대: 위 띠(상표 · 제목 · 조표 · 가져오기 · 꾸미기 · 내보내기) / 악보 · 가사 · 화면 장 세 칸 / 아래 재생 막대 -->
 <header class="top">
   <div class="masthead">
     <div class="brand"><svg class="brand-mark" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="10"/><path d="M13 10.6 24.4 8v3.4L13 14z"/><path class="stems" d="M14 23.4V11M23.4 20.8V9"/><ellipse cx="11.2" cy="23.6" rx="3.1" ry="2.4"/><ellipse cx="20.6" cy="21" rx="3.1" ry="2.4"/></svg>악보 마스터</div>
@@ -26,19 +26,14 @@
       <button type="button" id="openBtn" class="read">악보 가져오기</button>
       <input type="file" id="pick" accept="image/*,application/pdf,.pdf" multiple hidden>
       <div class="pop-wrap">
-        <button type="button" id="tgOut" class="plain" aria-haspopup="menu" aria-expanded="false" aria-controls="outMenu">내보내기<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-        <div id="outMenu" class="pop menu" role="menu" hidden>
-          <button type="button" id="savePng" role="menuitem" disabled>장마다 PNG 그림 받기</button>
-          <button type="button" id="toListen" role="menuitem" disabled>글자 악보로 열기<small>MusicXML · MIDI · 인쇄</small></button>
-        </div>
-      </div>
-      <div class="pop-wrap">
         <button type="button" id="tgSetup" class="gear" aria-label="장 꾸미기" aria-haspopup="dialog" aria-expanded="false" aria-controls="setup"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
         <section id="setup" class="pop setup" role="dialog" aria-label="장 꾸미기" hidden>
           <div class="pop-head"><h2>장 꾸미기</h2><button type="button" class="x" data-close aria-label="닫기">✕</button></div>
           <div class="row"><span class="lb">장당 줄</span><button type="button" id="lDn" class="step" aria-label="장당 줄 수 줄이기">−</button><output id="lVal">2</output><button type="button" id="lUp" class="step" aria-label="장당 줄 수 늘리기">+</button></div>
-          <label class="row"><span class="lb">오선 크기</span><input type="range" id="sIn" min="50" max="100" step="5" value="100" aria-label="오선 크기"><output id="sVal">100%</output></label>
-          <label class="row"><span class="lb">가사 크기</span><input type="range" id="fIn" min="1" max="2.4" step="0.1" value="1.6" aria-label="가사 크기"><output id="fVal">1.6</output></label>
+          <label class="row"><span class="lb">오선 크기</span><input type="range" id="sIn" min="50" max="150" step="5" value="100" list="sMid" aria-label="오선 크기(100이 기본)"><output id="sVal">100%</output></label>
+          <datalist id="sMid"><option value="100"></option></datalist>
+          <label class="row"><span class="lb">가사 크기</span><input type="range" id="fIn" min="1.4" max="2.6" step="0.1" value="2" list="fMid" aria-label="가사 크기(2.0이 기본)"><output id="fVal">2.0</output></label>
+          <datalist id="fMid"><option value="2"></option></datalist>
           <label class="row"><span class="lb">위아래</span><input type="range" id="yIn" min="-200" max="200" step="10" value="0" aria-label="줄 전체를 위아래로 옮기기"><output id="yVal">0</output></label>
           <div class="row"><span class="lb">바탕색</span>
             <div class="swatches" role="group" aria-label="바탕색">
@@ -48,22 +43,23 @@
           </div>
           <div class="row"><span class="lb">가사 글꼴</span>
             <div class="seg" role="group" aria-label="가사 글꼴" id="faceSeg">
-              <button type="button" data-v="gothic" aria-pressed="true" style="font-family: 'Noto Sans KR', sans-serif; font-weight: 700">고딕</button><button type="button" data-v="serif" aria-pressed="false" style="font-family: 'Gowun Batang', serif; font-weight: 700">명조</button><button type="button" data-v="round" aria-pressed="false" style="font-family: 'Jua', sans-serif">둥근</button><button type="button" data-v="dohyeon" aria-pressed="false" style="font-family: 'Do Hyeon', sans-serif">도현</button>
+              <button type="button" data-v="gothic" aria-pressed="true" style="font-family: 'Noto Sans KR', sans-serif; font-weight: 700">고딕</button><button type="button" data-v="serif" aria-pressed="false" style="font-family: 'Gowun Batang', serif; font-weight: 700">명조</button><button type="button" data-v="round" aria-pressed="false" style="font-family: 'Jua', sans-serif">주아</button><button type="button" data-v="dohyeon" aria-pressed="false" style="font-family: 'Do Hyeon', sans-serif">도현</button>
             </div>
           </div>
-          <div class="row"><span class="lb">음표</span>
-            <div class="seg" role="group" aria-label="음표 모양" id="noteSeg"><button type="button" data-v="normal" aria-pressed="true">보통</button><button type="button" data-v="bold" aria-pressed="false">굵게</button><button type="button" data-v="round" aria-pressed="false">둥근 머리</button></div>
-          </div>
-          <div class="row"><span class="lb">쉼표</span>
-            <div class="seg" role="group" aria-label="쉼표 모양" id="restSeg"><button type="button" data-v="std" aria-pressed="true">표준</button><button type="button" data-v="old" aria-pressed="false">옛 모양</button></div>
-          </div>
-          <div class="row wrap">
-            <button type="button" id="tgEdge" class="opt" aria-pressed="true">테두리</button>
-            <button type="button" id="tgChords" class="opt" aria-pressed="false">코드 이름</button>
+          <div class="row"><span class="lb">테두리</span>
+            <button type="button" id="tgEdge" class="switch" role="switch" aria-checked="true" aria-label="글자와 음표에 테두리"><span class="knob" aria-hidden="true"></span></button>
           </div>
         </section>
       </div>
-      <button type="button" id="save" class="read" disabled>PPT 받기</button>
+      <div class="pop-wrap">
+        <button type="button" id="tgOut" class="read" aria-haspopup="menu" aria-expanded="false" aria-controls="outMenu">내보내기<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <div id="outMenu" class="pop menu" role="menu" hidden>
+          <button type="button" id="save" role="menuitem" disabled><b>PPTX</b><small>화면 장을 슬라이드로</small></button>
+          <button type="button" id="savePng" role="menuitem" disabled><b>PNG</b><small>장마다 그림 한 장(투명 바탕)</small></button>
+          <button type="button" id="saveXml" role="menuitem" disabled><b>MusicXML</b><small>고친 음표를 악보 프로그램(MuseScore 따위)으로</small></button>
+          <button type="button" id="saveWav" role="menuitem" disabled><b>WAV</b><small>가락 소리 파일(지금 빠르기·옮긴 조로)</small></button>
+        </div>
+      </div>
     </div>
   </div>
 </header>
@@ -164,6 +160,7 @@
 <script src="cut.js"></script>
 <script src="engrave.js"></script>
 <script src="pptx.js"></script>
+<script src="export.js"></script>
 <script src="pages.js"></script>
 <script src="slides.js"></script>
 </body>
