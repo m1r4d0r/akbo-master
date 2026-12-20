@@ -177,6 +177,22 @@
 .empty p { margin: 0; line-height: 1.7; }
 .empty b { color: var(--ink); }
 .empty-sub { margin-top: 6px !important; font-size: 13px; opacity: .85; }
+.find-btn { display: inline-flex; align-items: center; gap: 6px; margin-top: 14px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--ink); font: inherit; font-size: 14px; cursor: pointer; }
+.find-btn:hover { border-color: var(--accent); }
+.find-i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.small-note { color: #8a4b08; background: #fff4e0; }
+/* 구글 이미지 찾기 전에 곡 제목을 묻는 창 */
+.find-dlg { width: min(400px, 92vw); padding: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); box-shadow: 0 24px 60px rgba(0,0,0,.28); }
+.find-dlg form { padding: 20px; }
+.find-dlg::backdrop { background: rgba(10, 30, 27, .45); }
+.find-dlg h2 { margin: 0 0 14px; font-size: 17px; }
+.find-dlg label { display: block; margin-bottom: 6px; font-size: 13px; color: var(--mute); }
+.find-dlg input { box-sizing: border-box; width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; font-size: 16px; }
+.find-dlg input:focus { outline: none; border-color: var(--accent); }
+.find-note { margin: 8px 0 16px; font-size: 12px; line-height: 1.6; color: var(--mute); }
+.find-act { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.find-act button { padding: 8px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; }
+.find-act .go { background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 700; }
 /* 도움말 창: 사용법·개인정보 처리방침 페이지를 그대로 띄운다 */
 .info-dlg { width: min(880px, 94vw); height: min(86vh, 900px); max-width: none; max-height: none; padding: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); box-shadow: 0 24px 60px rgba(0,0,0,.28); overflow: hidden; }
 .info-dlg[open] { display: flex; flex-direction: column; }

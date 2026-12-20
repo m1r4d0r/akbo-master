@@ -262,6 +262,7 @@ node ocrbench.mjs [--quick]         # 가사 글자 인식 비교(합성 가사 
 node ocrbench.mjs --score 그림.png [--truth 정답.txt]   # 실제 악보에서 찾은 덩이를 두 엔진으로 읽어 줄마다 나란히 보기
 node ocrreport.mjs 합성.json 악보.json 결과.html     # 위 둘을 --out으로 남긴 보고서로 결과 페이지 만들기
 node pagetest/paste.mjs 그림.png 가사.txt [다른 그림.png]   # 가사를 먼저 붙여 넣고 악보를 여는 흐름 시험(가사 유지, 줄 찾기, 다른 악보에서 지우기)
+node pagetest/find.mjs 작은그림.png 큰그림.png [폴더]   # [구글 이미지에서 찾기](제목 묻기·제목 칸 채우기·새 탭 주소, 구글 요청은 가로챔)와 작은 그림 알림(25만 화소 미만), 폰 너비
 node pagetest/engrave.mjs 그림.png 폴더   # 다시 그리기 시험(가사를 다 읽은 뒤 장을 PNG로 떠 둔다. KEY=3이면 조표 칩에서 ♯3을 고른다)
 node pagetest/notes.mjs 그림.png [폴더]   # 다시 그리기의 음 고치기 시험(원본 위 점 끌기, ↑↓ 키, 두 번 눌러 되돌리기)
 node pagetest/lines.mjs 그림.png …   # 가사 초안의 줄 끝 시험(구절대로 나눈 정답 그림이름.lines.txt와 견줘 맞음·찾음 비율. 실제 악보 일곱 곡 126곳: 81.6%·81.0% → 90.8%·93.1%. 정답 파일은 dev/cases/real에만 있습니다. 못 찾으면 알림을 보이고 정답의 줄 끝을 모두 놓친 것으로 셉니다)

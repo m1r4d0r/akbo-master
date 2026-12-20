@@ -102,8 +102,9 @@
       <button type="button" id="fold" class="icon" aria-label="악보 칸 접기" title="악보 칸 접기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
     </div>
     <p class="col-hint sheet-hint"><span class="by-mouse">음표를 누르면 고치는 창 · <b>Shift</b>를 누른 채 두 음을 누르면 잇기 · 빈 곳 <b>오른쪽 클릭</b>으로 넣기</span><span class="by-touch">점을 누르면 고치는 창 · 빈 곳을 <b>길게 눌러</b> 넣기</span></p>
+    <p id="smallNote" class="col-hint small-note" role="note" hidden>그림이 작아 악보 인식에 오류가 있을 수 있습니다.</p>
     <div class="col-body sheet-body">
-      <div id="empty" class="empty"><p><b>악보 가져오기</b> 또는 바로 붙여넣기로<br>악보 그림이나 PDF를 올릴 수 있습니다.</p><p class="empty-sub">여기에 파일을 끌어 놓아도 됩니다.</p></div>
+      <div id="empty" class="empty"><p><b>악보 가져오기</b> 또는 바로 붙여넣기로<br>악보 그림이나 PDF를 올릴 수 있습니다.</p><p class="empty-sub">여기에 파일을 끌어 놓아도 됩니다.</p><button type="button" id="findBtn" class="find-btn"><svg class="find-i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>구글 이미지에서 찾기</button></div>
       <div id="stage" class="stage" hidden>
         <canvas id="page"></canvas>
         <div id="marks" class="marks"></div>
@@ -159,6 +160,16 @@
     <button type="button" class="x" id="infoClose" aria-label="닫기">✕</button>
   </div>
   <iframe id="infoFrame" title="도움말 내용"></iframe>
+</dialog>
+
+<dialog id="findDlg" class="find-dlg" aria-labelledby="findTitle">
+  <form id="findForm">
+    <h2 id="findTitle">구글 이미지에서 악보 찾기</h2>
+    <label for="findQ">곡 제목</label>
+    <input type="text" id="findQ" autocomplete="off" spellcheck="false" placeholder="예: 기쁨의 노래" required>
+    <p class="find-note">새 탭에서 ‘제목 악보’로 찾습니다. 적은 제목은 첫 장 제목에도 들어갑니다.</p>
+    <div class="find-act"><button type="button" id="findCancel">닫기</button><button type="submit" class="go">찾기</button></div>
+  </form>
 </dialog>
 
 <!-- 떠 있는 창들: 뒤를 어둡게 덮는 막(scrim) 위에 뜬다 -->

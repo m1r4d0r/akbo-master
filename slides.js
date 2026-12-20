@@ -23,7 +23,7 @@
   async function open(files) {
     const list = [...(files || [])].filter(f => f && SheetPages.accepts(f));
     if (!list.length) { say('그림이나 PDF 파일을 골라 주세요.'); return; }
-    let img, cap = '';
+    let img, cap = '', small = false;
     if (SheetPages.isBatch(list)) {
       say('악보를 여는 중입니다.');
       try { img = await SheetPages.read(list, (i, n) => say(`쪽을 펴는 중입니다. ${i}/${n}`)); } catch (e) { say(e.message); return; }
@@ -31,6 +31,8 @@
     } else {
       let bmp;
       try { bmp = await createImageBitmap(list[0]); } catch (e) { say('그림을 열지 못했습니다.'); return; }
+      // 25만 화소(500×500)보다 작은 그림은 키워서 읽어도 틀릴 수 있어 알린다(검색 결과의 미리보기 그림 등)
+      small = bmp.width * bmp.height < SMALL_PX;
       // 아주 큰 사진은 줄여서 읽는다(엔진은 오선 간격을 스스로 맞춘다)
       const k = Math.min(1, 4200 / Math.max(bmp.width, bmp.height));
       const cv = document.createElement('canvas');
@@ -74,13 +76,13 @@
     stopPlay(true);
     st.model = model; st.R = R; st.keyFix = null; st.keySeen = false; st.multi = []; st.edits = new Map(); st.hist = []; st.nsel = null; st.keys = []; st.cap = cap; st.text = keep; st.pins = {}; st.moves = {}; st.sel = null; st.pick = null; $('lyricIn').value = keep;
     drawPage();
-    $('empty').hidden = true; $('stage').hidden = false;
+    $('empty').hidden = true; $('stage').hidden = false; $('smallNote').hidden = !small;
     replan();
     readLyrics(model);
   }
   // 작은 악보 키우기(upscale.js, waifu2x CUNet 2배): 웹 워커에서 돌린다. 모델이 없거나(아티팩트 판) 워커를 띄울 수 없으면 null
   // 키울 그림의 크기 상한: CPU로는 120만 화소(1분쯤), 그래픽 가속으로는 600만 화소
-  const SR_BELOW = 8, SR_MAX = 1200000, SR_MAX_GPU = 6000000;
+  const SR_BELOW = 8, SR_MAX = 1200000, SR_MAX_GPU = 6000000, SMALL_PX = 250000;
   // 그래픽 가속(WebGPU)을 쓸 수 있는지: 'cached'(엔진을 받아 둠) | 'fresh'(처음 받음) | null(못 씀)
   async function gpuReady() {
     try {
@@ -1383,6 +1385,21 @@
     for (const t of document.querySelectorAll('[data-info]')) t.setAttribute('aria-selected', String(t.dataset.info === page));
     if (!$('infoFrame').src.endsWith(page)) $('infoFrame').src = page;
   };
+  // [구글 이미지에서 찾기]: '제목 악보'로 구글 이미지를 새 탭에 연다. 제목 칸이 비어 있으면 제목을 먼저 묻고, 적은 제목을 제목 칸에도 넣는다
+  function findImages(t) {
+    window.open('https://www.google.com/search?udm=2&q=' + encodeURIComponent(t + ' 악보'), '_blank', 'noopener');
+    say('새 탭에서 악보를 크게 연 뒤 이미지를 복사해 여기에 붙여 넣거나, 저장해서 악보 가져오기로 올리세요.');
+  }
+  $('findBtn').onclick = () => { const t = st.title.trim(); if (t) { findImages(t); return; } $('findQ').value = ''; $('findDlg').showModal(); };
+  $('findForm').onsubmit = e => {
+    e.preventDefault();
+    const t = $('findQ').value.trim(); if (!t) return;
+    $('findDlg').close();
+    if (!st.title.trim()) { st.title = t; $('titleIn').value = t; }
+    findImages(t);
+  };
+  $('findCancel').onclick = () => $('findDlg').close();
+  $('findDlg').addEventListener('click', e => { if (e.target === $('findDlg')) $('findDlg').close(); });
   $('infoBtn').onclick = () => { closePops(); infoTab(($('infoFrame').src.match(/[^/]+$/) || ['guide.html'])[0]); $('infoDlg').showModal(); };
   for (const t of document.querySelectorAll('[data-info]')) t.onclick = () => infoTab(t.dataset.info);
   $('infoClose').onclick = () => $('infoDlg').close();
