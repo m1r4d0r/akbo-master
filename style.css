@@ -112,9 +112,6 @@ button, select { cursor: pointer; }
 .brand, .file-actions, .view { display: flex; align-items: center; gap: 8px; }
 .brand { font-size: 16px; font-weight: 750; white-space: nowrap; }
 .brand-mark { width: 34px; height: 34px; flex: none; }
-.brand-mark rect { fill: var(--brand); }
-.brand-mark path, .brand-mark ellipse { fill: #fff; }
-.brand-mark .stems { fill: none; stroke: #fff; stroke-width: 2; }
 /* 도구 오가기: 지금 있는 곳에 밑줄 */
 .nav { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px; font-size: 14px; }
 .nav a { padding-block: 8px; color: var(--mute); text-decoration: none; border-bottom: 2px solid transparent; white-space: nowrap; }

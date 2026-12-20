@@ -42,7 +42,7 @@ https://akbomaster.com 에서 씁니다(GitHub Pages, 맨 위 폴더가 그대�
 | `pptx.js` | 장 그림들을 PPTX로 묶기(ZIP과 OOXML을 직접 씀). PNG 받기도 여기의 ZIP 묶기를 씁니다 |
 | `guide.html` `privacy.html` `doc.css` | 사용법(단계별 화면)·자주 묻는 질문과 개인정보 처리방침. 첫 화면 위 띠의 정보(i) 단추가 이 두 페이지를 창 안에 띄웁니다(창 안에서는 페이지 머리를 감춤) |
 | `guide/` | 사용법 그림과 예제 악보(직접 지은 곡 "기쁨의 노래"). 예제 악보는 `node dev/demo.mjs guide/demo-score.png`, 그림은 `node dev/guideshots.mjs`로 다시 만듭니다 |
-| `robots.txt` `sitemap.xml` `favicon.svg` `og.png` `apple-touch-icon.png` | 검색 로봇 안내, 사이트 지도, 탭 아이콘, 공유 미리보기 그림. 페이지를 더하면 `sitemap.xml`에도 적습니다 |
+| `robots.txt` `sitemap.xml` `favicon.svg` `og.jpg` `apple-touch-icon.png` | 검색 로봇 안내, 사이트 지도, 탭 아이콘, 공유 미리보기 그림. 페이지를 더하면 `sitemap.xml`에도 적습니다 |
 | `audio/lame.min.js` | MP3 인코더 lamejs 1.2.1(LGPL-3.0, 원본 그대로). MP3를 받을 때만 불러옵니다 |
 | `omr.js` | 악보 인식 엔진. `engine/src`를 이어 붙여 만든 파일이므로 직접 고치지 않습니다 |
 | `engine/src/` | 엔진 소스 네 토막(전처리 → 기호 찾기 → 악보 엮기 → 내보내는 이름) |
