@@ -3206,8 +3206,10 @@
         const close = () => {
           if (!cl) return;
           const c = cl; cl = null;
-          // 마디줄 바로 앞에는 임시표가 올 수 없으므로, 거기서는 4분쉼표의 긴 등줄기를 받아 준다
-          if (c.maxRun > (kind === 'rest4' && end > 0 ? 2.0 : 1.2) * SP) return;
+          // 마디줄 바로 앞에는 임시표가 올 수 없으므로, 거기서는 4분쉼표의 긴 등줄기를 받아 준다.
+          // 마디 첫머리(마디줄 뒤)도 뒤 음표 머리와 떨어져 있으면 받아 준다: 임시표는 제 음표 머리에 바짝 붙고 세로 획이 2.4칸이 넘는다
+          const loose = end > 0 || (end < 0 && leftOf(evs[0]) - c.x1 >= 1.2 * SP);
+          if (c.maxRun > (kind === 'rest4' && loose ? 2.0 : 1.2) * SP) return;
           const w = c.x1 - c.x0 + 1, h = c.y1 - c.y0 + 1;
           if (kind === 'rest8' && (c.n < 0.3 * SP * SP || w < 0.4 * SP || w > Math.max(1.6 * SP, 1.35 * HP) || h < 1.2 * SP || h > 2.4 * SP)) return;
           if (kind === 'rest4' && (c.n < 0.5 * SP * SP || w < 0.6 * SP || w > Math.max(1.8 * SP, 1.5 * HP) || h < 2.2 * SP)) return;

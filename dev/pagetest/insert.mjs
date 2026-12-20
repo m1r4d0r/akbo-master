@@ -108,6 +108,24 @@ if (pair >= 0) {
   say('같은 높이 두 음 → 붙임줄', tieEn && slurDis && L6.find(q => q.ev === L5[pair].ev).tie, '');
 }
 
+// 마디 첫머리(마디줄과 첫 음 사이)를 오른쪽 클릭해 넣은 쉼표는 그 마디의 첫 음이 된다(앞 마디 끝이 아니라)
+{
+  const t = await page.evaluate(() => {
+    const sc = self.__akbo.score;
+    for (const b of sc.src) { const f = b.all.find(e => !e.del); if (f && b.top != null && f.x - b.x0 > 2.5 * (b.bottom - b.top) / 4) return { id: b.n, x: (b.x0 + f.x) / 2, y: b.top + (b.bottom - b.top) / 2, first: f.id }; }
+    return null;
+  });
+  if (t) {
+    const p = await toScreen(t.x, t.y);
+    await page.evaluate(([x, y]) => { const el = document.elementFromPoint(x, y); if (el) el.scrollIntoView({ block: 'center' }); }, [p.x, p.y]);
+    const q = await toScreen(t.x, t.y);
+    await page.mouse.click(q.x, q.y, { button: 'right' }); await wait(300);
+    await page.click('#insMenu [data-ins="r"][data-d="1"]'); await wait(600);
+    const first = await page.evaluate(n => { const b = self.__akbo.score.src.find(b => b.n === n); const f = b.all.find(e => !e.del); return { added: !!f.added, rest: f.rest }; }, t.id);
+    say('마디 첫머리에 넣기', first.added && first.rest, `${t.id}째 마디`);
+  }
+}
+
 // 5. 다시 그린 장에 넣은 음이 그려지고, 화면 장을 누르면 크게 보인다
 const drawn = await page.evaluate(() => { const st = self.__akbo, ids = new Set(); for (const p of st.list) for (const z of SheetEngrave.spots(st.score, st.plan, p)) ids.add(z.id); return [...st.edits.keys()].filter(k => k.startsWith('n')).map(k => [...ids].some(id => id.startsWith(k + ':'))); });
 say('다시 그린 장에 넣은 음', drawn.length >= 2 && drawn.every(Boolean), JSON.stringify(drawn));

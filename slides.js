@@ -205,6 +205,8 @@
     }
     const sysBox = k => { const s = systems[k], rows = s.rows || []; return [Math.max(0, s.top - 1.6 * SP), rows.length ? rows[rows.length - 1][1] + 4 : s.bottom + 1.6 * SP]; };
     const cut = (x, sys, kind, on) => { const [y0, y1] = sysBox(sys); put('m-cut ' + kind + (on ? ' on' : ''), x, y0, null, y1 - y0); };
+    // 고른 줄: 단마다 그 줄의 음이 놓인 자리를 실선 상자로 두른다(가사 칸에서 고른 줄과 같은 색)
+    for (const c of chunks) if (c.key === st.sel) { const [y0, y1] = sysBox(c.sys); put('m-box', c.xa - 1.1 * SP, y0, c.xb - c.xa + 2.2 * SP, y1 - y0); }
     for (let k = 0; k < systems.length; k++) {
       const list = chunks.filter(c => c.sys === k).sort((a, b) => a.xa - b.xa);
       if (!list.length) continue;
@@ -302,7 +304,7 @@
     say(HINT_SPAN);
   });
   /* ---------- 다시 그리기: 읽은 음을 원본 위에 겹쳐 보고 고치기 ---------- */
-  // 머리마다 점을 놓는다(파랑 읽은 그대로, 초록 고친 것, 빨강 박자가 맞지 않는 마디의 것, 흐린 회색 지운 것). 점이 원본의 머리와 어긋나 있으면 잘못 읽은 음이다.
+  // 머리마다 점을 놓는다(파랑 읽은 그대로, 초록 고친 것, 주황 박자가 맞지 않는 마디의 것, 흐린 회색 지운 것). 점이 원본의 머리와 어긋나 있으면 잘못 읽은 음이다.
   // 점을 누르면 그 자리를 키운 창(lens)이 뜬다. 키는 미리 듣기와 같다: ↑↓ 높이, Shift+↑↓ 올림·내림, ←→ 앞뒤 음, 1·2·4·8·6 길이, . 점, T 붙임줄,
   // Delete 지우기(한 번 더 누르면 살리기), Ctrl+Z 되돌리기, Esc 닫기. 점을 위아래로 끌어도 된다. 두 번 누르면 그 음을 처음 읽은 대로 되돌린다
   // 고친 것은 st.edits(음 id → { del, d, tie, h: { 머리 번호: { s, alt } } })에, 되돌리기 이력은 st.hist에 둔다
@@ -423,6 +425,20 @@
     $('tgDots').hidden = !st.score;
     keyBox();
     badBox();
+    // 박자가 맞지 않는 마디: 원본 위에 주황 점선 상자(화면 장의 표시와 같은 모양). 둘로 나뉜 마디는 그 조각의 음 자리만
+    if (st.score) {
+      const { W, H } = st.model;
+      for (const sb of st.score.src) for (const p of sb.parts) {
+        if (p.ok || sb.top == null || !p.ev.length) continue;
+        const sp = (sb.bottom - sb.top) / 4, xs = p.ev.map(e => e.x);
+        const x0 = sb.parts.length > 1 ? Math.min(...xs) - 1.2 * sp : sb.x0 + 0.3 * sp, x1 = sb.parts.length > 1 ? Math.max(...xs) + 1.2 * sp : sb.x1 - 0.3 * sp;
+        const el = document.createElement('i');
+        el.className = 'm-bad';
+        el.title = p.n + '째 마디: 박자가 맞지 않습니다';
+        el.style.cssText = `left:${pct(x0, W)};top:${pct(sb.top - 1.4 * sp, H)};width:${pct(x1 - x0, W)};height:${pct(6.8 * sp, H)}`;
+        box.append(el);
+      }
+    }
     if (!dotsOn()) { hideLens(); markSlides(); return; }
     const { W, H } = st.model;
     for (const q of heads()) {
@@ -461,7 +477,7 @@
     // 겹친 점: 고른 음은 굵은 고리와 오선 높이 눈금
     for (const p of heads()) {
       if (p.x < x0 - sp || p.x > x1 + sp || p.y < y0 - sp || p.y > y1 + sp) continue;
-      const on = p.id === q.id, col = p.del ? '#868e96' : p.ed ? '#2b8a3e' : p.ok ? '#1c7ed6' : '#e5484d';
+      const on = p.id === q.id, col = p.del ? '#868e96' : p.ed ? '#2b8a3e' : p.ok ? '#1c7ed6' : '#e8590c';
       // 원본의 머리가 보이도록 속은 비우고 고리만 그린다(고른 음은 조금 크고 굵게)
       const r = on ? 1.15 : 0.95;
       c.beginPath(); c.ellipse(p.x, p.y, r * 0.8 * sp, r * 0.62 * sp, 0, 0, 7);
@@ -518,7 +534,7 @@
       $('out').children[p].firstChild.append(el);
     });
   }
-  // 화면 장을 누르면 크게 본다. 다시 그린 장의 붉은 칸을 누르면 그 마디의 첫 음을 고른다
+  // 화면 장을 누르면 크게 본다. 다시 그린 장의 주황 칸을 누르면 그 마디의 첫 음을 고른다
   $('out').addEventListener('click', e => {
     if (e.target.closest('button, .ln')) return;
     const pic = e.target.closest('.pic');
@@ -609,8 +625,11 @@
     let near = null, bd = Infinity;
     for (const h of hs) { const d = Math.abs(h.top + 2 * h.sp - y); if (d < bd) { bd = d; near = h; } }
     if (!near || bd > 6 * near.sp) { say('오선 가까이를 오른쪽 클릭하세요.'); return; }
+    // 누른 자리가 든 마디(마디줄 사이)의 음들 가운데에서 자리를 잡는다: 마디 첫머리를 누르면 그 마디의 첫 음 앞에 넣는다(앞 마디 끝이 아니라)
+    const bar = st.score.src.find(b => b.top === near.top && x >= b.x0 && x <= b.x1 && b.all.some(e => !e.del));
+    const inBar = bar ? new Set(bar.all.map(e => e.id)) : null;
     const row = [], seen = new Set();
-    for (const h of hs) if (h.top === near.top && !seen.has(h.ev)) { seen.add(h.ev); row.push(h); }
+    for (const h of hs) if (h.top === near.top && !seen.has(h.ev) && (!inBar || inBar.has(h.ev))) { seen.add(h.ev); row.push(h); }
     row.sort((a, b) => a.x - b.x);
     let k = -1;
     row.forEach((h, i) => { if (h.x < x) k = i; });
@@ -886,7 +905,7 @@
     if (st.plan.engraved) {
       const bad = st.plan.bad, total = st.score.bars.length;
       const lost = st.plan.script ? st.plan.script.filter(r => !r.ok).map(r => r.row + 1) : [];
-      say(`읽은 음표로 악보를 다시 그렸습니다. 마디 ${total}개 중 ${total - bad.length}개 박자 맞음.` + (bad.length ? ` 붉은 칸(${bad.join('·')}) 마디를 살펴보세요.` : '') + ' 원본의 점이나 장의 음을 누르면 고칠 수 있습니다.' + (lost.length ? ` 가사 ${lost.join('·')}번째 줄은 악보에서 찾지 못했습니다.` : ''));
+      say(`읽은 음표로 악보를 다시 그렸습니다. 마디 ${total}개 중 ${total - bad.length}개 박자 맞음.` + (bad.length ? ` 주황 칸(${bad.join('·')}) 마디를 살펴보세요.` : '') + ' 원본의 점이나 장의 음을 누르면 고칠 수 있습니다.' + (lost.length ? ` 가사 ${lost.join('·')}번째 줄은 악보에서 찾지 못했습니다.` : ''));
       return;
     }
     if (st.fallback && !FORCE_CUT) {
@@ -1016,7 +1035,7 @@
   function grips(p) {
     const fig = $('out').children[p], pic = fig.firstChild;
     for (const el of pic.querySelectorAll('.ln, .bad')) el.remove();
-    // 다시 그린 장: 줄 손잡이 대신 박자가 맞지 않는 마디를 붉은 칸으로 보인다(화면에만, 받는 그림에는 없다)
+    // 다시 그린 장: 줄 손잡이 대신 박자가 맞지 않는 마디를 주황 점선 칸으로 보인다(화면에만, 받는 그림에는 없다)
     if (st.plan.engraved) {
       for (const q of st.plan.pages[p].boxes) {
         const el = document.createElement('i');
