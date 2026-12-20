@@ -100,6 +100,15 @@ const w1 = await page.evaluate(() => document.querySelector('.sheet').offsetWidt
 say('접기·너비', folded[0] && folded[1] < 70 && Math.abs(w0 - 120 - w1) < 8, `접힘 ${folded[1]}px, 너비 ${w0} → ${w1}`);
 await page.evaluate(() => localStorage.clear());
 
+// 도움말: 정보 단추 → 사용법·개인정보 처리방침 창(안에서는 페이지 머리를 감춤)
+await page.click('#infoBtn'); await page.waitForTimeout(1200);
+const info1 = await page.evaluate(() => ({ open: document.getElementById('infoDlg').open, src: document.getElementById('infoFrame').src.split('/').pop(), embed: document.getElementById('infoFrame').contentDocument.documentElement.classList.contains('embed') }));
+await page.click('[data-info="privacy.html"]'); await page.waitForTimeout(800);
+const info2 = await page.evaluate(() => document.getElementById('infoFrame').src.split('/').pop());
+await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+const info3 = await page.evaluate(() => document.getElementById('infoDlg').open);
+say('도움말 창', info1.open && info1.src === 'guide.html' && info1.embed && info2 === 'privacy.html' && !info3, JSON.stringify([info1, info2, info3]));
+
 // 7. 내보내기: MusicXML, MP3
 const { readFileSync } = await import('fs');
 const [dx] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#tgOut').then(() => page.click('#saveXml'))]);

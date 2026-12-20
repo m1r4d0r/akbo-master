@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>사용법 · 악보 마스터 | 찬양 악보 사진으로 PPT 만드는 법</title>
-<meta name="description" content="악보 마스터 사용법. 악보 사진이나 PDF를 넣고, 조표와 가사를 확인하고, 틀린 음을 고친 뒤 찬양 PPT·PNG·MusicXML·MP3로 받는 순서와 자주 묻는 질문을 정리했습니다.">
+<title>사용법 · 악보 마스터 | 악보 사진 한 장으로 찬양 PPT 만드는 법</title>
+<meta name="description" content="악보 사진이나 PDF 한 장으로 찬양 PPT를 만드는 6단계. 악보 올리기, 조표·가사 확인, 틀린 음 고치기, 듣고 꾸미기, PPTX·PNG·MP3·MusicXML 받기까지 실제 화면으로 설명합니다.">
 <link rel="canonical" href="https://akbomaster.com/guide.html">
 <meta name="theme-color" content="#0b817a">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -13,12 +13,21 @@
 <meta property="og:site_name" content="악보 마스터">
 <meta property="og:locale" content="ko_KR">
 <meta property="og:url" content="https://akbomaster.com/guide.html">
-<meta property="og:title" content="악보 마스터 사용법 · 찬양 악보 사진으로 PPT 만들기">
-<meta property="og:description" content="악보 사진 한 장으로 가사와 악보가 들어간 찬양 PPT를 만드는 순서와 자주 묻는 질문.">
+<meta property="og:title" content="악보 마스터 사용법 · 악보 사진 한 장으로 찬양 PPT">
+<meta property="og:description" content="악보 한 장으로 찬양 PPT와 연습용 MP3, MusicXML까지 만드는 6단계를 실제 화면으로.">
 <meta property="og:image" content="https://akbomaster.com/og.png">
 <meta name="twitter:card" content="summary_large_image">
+<script>if (window.top !== window) document.documentElement.classList.add('embed');</script>
 <link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="doc.css">
+<style>main { max-width: 980px; }</style>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"HowTo","name":"악보 사진 한 장으로 찬양 PPT 만들기","totalTime":"PT5M","tool":[{"@type":"HowToTool","name":"악보 마스터(akbomaster.com)"}],"supply":[{"@type":"HowToSupply","name":"악보 사진 또는 PDF"}],"step":[
+{"@type":"HowToStep","position":1,"name":"악보 올리기","text":"악보 가져오기를 누르거나 악보 그림을 바로 붙여 넣습니다.","image":"https://akbomaster.com/guide/1-empty.jpg"},
+{"@type":"HowToStep","position":2,"name":"조표 확인","text":"위에 나온 조표가 맞는지 확인하고, 다르면 눌러서 고릅니다.","image":"https://akbomaster.com/guide/3-key.jpg"},
+{"@type":"HowToStep","position":3,"name":"가사 확인","text":"가사 칸의 한 줄이 악보 한 줄이고, 빈 줄이 다음 장입니다.","image":"https://akbomaster.com/guide/4-lyric.jpg"},
+{"@type":"HowToStep","position":4,"name":"틀린 음 고치기","text":"주황 마디부터 살피고, 음표 점을 눌러 높이와 길이를 고칩니다.","image":"https://akbomaster.com/guide/5-lens.jpg"},
+{"@type":"HowToStep","position":5,"name":"듣고 꾸미기","text":"재생으로 가락을 확인하고 톱니바퀴에서 줄 수와 크기, 바탕색을 정합니다.","image":"https://akbomaster.com/guide/7-setup.jpg"},
+{"@type":"HowToStep","position":6,"name":"받기","text":"내보내기에서 PPTX, PNG, MP3, MusicXML 가운데 필요한 것을 받습니다.","image":"https://akbomaster.com/guide/8-out.jpg"}]}</script>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
 {"@type":"Question","name":"악보 마스터는 무료인가요?","acceptedAnswer":{"@type":"Answer","text":"네. 가입이나 설치 없이 브라우저에서 바로 무료로 씁니다."}},
 {"@type":"Question","name":"넣은 악보 사진이 서버로 올라가나요?","acceptedAnswer":{"@type":"Answer","text":"아니요. 음표와 가사 읽기, PPT 만들기가 모두 내 브라우저 안에서 이루어지고, 사진과 PDF는 어디로도 보내지 않습니다."}},
@@ -33,65 +42,104 @@
   <a class="go" href="./">바로 쓰기</a>
 </header>
 <main>
-<h1>악보 마스터 사용법</h1>
-<p class="lead">악보 사진이나 PDF 한 장을 넣으면 음표와 가사를 읽어, 가사 아래 악보가 깔끔하게 다시 그려진 16:9 찬양 PPT를 만듭니다. 만드는 동안 가락을 들어 보고, 틀린 음을 고치고, 조를 옮길 수 있습니다. 가입도 설치도 없이 브라우저에서 무료로 씁니다.</p>
-<nav class="toc" aria-label="차례"><a href="#start">1. 악보 넣기</a><a href="#key">2. 조표 확인</a><a href="#lyric">3. 가사 다듬기</a><a href="#fix">4. 음 고치기</a><a href="#listen">5. 들어 보기</a><a href="#look">6. 장 꾸미기</a><a href="#out">7. 내보내기</a><a href="#faq">자주 묻는 질문</a></nav>
+<section class="hero">
+  <h1>악보 한 장이면 <em>찬양 PPT</em> 끝</h1>
+  <p class="lead">악보 사진이나 PDF를 올리면 음표와 가사를 읽어, 가사 아래 악보가 깔끔하게 다시 그려진 16:9 PPT를 만듭니다. 같은 악보로 연습용 MP3와 악보 프로그램용 MusicXML까지 한 번에 받습니다.</p>
+  <div class="flow" aria-label="악보 한 장에서 나오는 것">
+    <div class="box">악보 사진·PDF<small>찍거나 붙여 넣기</small></div>
+    <div class="arrow" aria-hidden="true">→</div>
+    <div class="box">악보 마스터<small>음표·가사 읽기 · 고치기 · 듣기</small></div>
+    <div class="arrow" aria-hidden="true">→</div>
+    <div class="outs">
+      <span class="main">PPTX 찬양 PPT<small>장마다 악보 + 가사, 1920×1080</small></span>
+      <span>PNG<small>투명 바탕 장 그림</small></span>
+      <span>MP3<small>연습용 가락</small></span>
+      <span style="grid-column: 1 / -1">MusicXML<small>MuseScore 같은 악보 프로그램용</small></span>
+    </div>
+  </div>
+  <div class="cta"><a class="primary" href="./" target="_top">바로 만들기</a><a href="guide/demo-score.png" download="예제 악보 - 기쁨의 노래.png">예제 악보 받아서 해 보기</a></div>
+  <figure class="shot"><img src="guide/2-loaded.jpg" width="1920" height="1140" alt="악보 마스터 한 화면: 왼쪽 원본 악보, 가운데 가사, 오른쪽 PPT 장" loading="lazy"><figcaption>한 화면에서 원본 악보 · 가사 · 만들어진 PPT 장을 나란히 보며 작업합니다.</figcaption></figure>
+</section>
 
-<h2 id="start">1. 악보 넣기</h2>
-<ul>
-  <li>위 띠의 <b class="k">악보 가져오기</b>를 누르거나, 악보 그림·PDF를 악보 칸에 끌어 놓거나, 복사한 그림을 그대로 붙여 넣습니다.</li>
-  <li>PDF는 여러 쪽을 한 곡으로 이어서 읽습니다(앞에서부터 8쪽까지). 그림 여러 장을 한꺼번에 골라도 이어서 읽습니다.</li>
-  <li>쓰고 싶은 가사가 따로 있으면 악보를 넣기 <b>전에</b> 가사 칸에 붙여 넣어 두세요. 그 가사대로 장을 나눕니다. 비워 두면 악보에서 가사를 읽어 초안을 적습니다.</li>
-</ul>
-<h3>잘 읽히는 사진</h3>
-<ul>
-  <li>인쇄된 멜로디 악보를 반듯하게, 그림자 없이 밝게 찍습니다.</li>
-  <li>악보가 화면에 크게 들어오게 찍습니다. 너무 작은 그림은 쉼표와 음표를 헷갈리기 쉽습니다.</li>
-  <li>스캔한 PDF나 악보 파일에서 바로 뽑은 PDF가 가장 정확합니다.</li>
-</ul>
+<section class="step" id="s1">
+  <div>
+    <span class="num">1</span>
+    <h2>악보 올리기</h2>
+    <p class="say">위 띠의 <b class="k">악보 가져오기</b>를 누르거나, 복사한 악보 그림을 그대로 <b class="k">Ctrl</b>+<b class="k">V</b>로 붙여 넣습니다.</p>
+    <ul>
+      <li>파일을 악보 칸에 끌어 놓아도 됩니다.</li>
+      <li>PDF는 여러 쪽을 한 곡으로 이어 읽습니다(8쪽까지).</li>
+      <li>반듯하고 밝게, 악보가 크게 나오게 찍을수록 정확합니다.</li>
+    </ul>
+  </div>
+  <div class="pics"><img src="guide/1-empty.jpg" width="1920" height="1140" alt="처음 화면, 악보 가져오기 단추" loading="lazy"></div>
+</section>
 
-<h2 id="key">2. 조표 확인</h2>
-<p>다 읽으면 위 띠에 읽은 조가 칩으로 나옵니다. 옆에 <b class="k">맞나요?</b>가 붙어 있으면 한 번 눌러 확인하세요. 칩을 눌러 다른 조표를 고르면 모든 음의 반음이 그 조에 맞게 바뀝니다.</p>
+<section class="step" id="s2">
+  <div>
+    <span class="num">2</span>
+    <h2>조표 확인</h2>
+    <p class="say">읽은 조가 위 띠에 나옵니다. <b class="k">맞나요?</b>가 붙어 있으면 눌러서 원본과 같은지 봅니다.</p>
+    <ul>
+      <li>다르면 맞는 조를 누르기만 하면 됩니다.</li>
+      <li>모든 음의 ♯·♭이 그 조에 맞게 바로 바뀝니다.</li>
+    </ul>
+  </div>
+  <div class="pics"><img src="guide/3-key.jpg" width="1140" height="630" alt="조표 고르기 창" loading="lazy"></div>
+</section>
 
-<h2 id="lyric">3. 가사 다듬기</h2>
-<ul>
-  <li>가사 칸의 한 줄이 화면의 악보 한 줄입니다. <b class="k">Enter</b>로 줄을 바꾸고, <b class="k">빈 줄</b>을 넣으면 다음 장으로 넘어갑니다.</li>
-  <li>읽은 가사에 틀린 글자가 있으면 그 칸에서 바로 고칩니다. 오른쪽 화면 장이 곧바로 다시 그려집니다.</li>
-  <li>화면 장을 누르면 크게 볼 수 있습니다.</li>
-</ul>
+<section class="step" id="s3">
+  <div>
+    <span class="num">3</span>
+    <h2>가사 확인</h2>
+    <p class="say">가사 칸의 <b>한 줄이 악보 한 줄</b>, <b>빈 줄이 다음 장</b>입니다. 오른쪽 PPT 장이 그대로 따라 바뀝니다.</p>
+    <ul>
+      <li>틀린 글자는 가사 칸에서 바로 고칩니다.</li>
+      <li>가사 텍스트가 따로 있으면 악보를 올리기 전에 붙여 넣어 두세요. 그 가사대로 장을 나눕니다.</li>
+    </ul>
+  </div>
+  <div class="pics two"><img src="guide/4-lyric.jpg" width="450" height="864" alt="가사 칸" loading="lazy"><img src="guide/9-slide.jpg" width="608" height="380" alt="만들어진 PPT 한 장" loading="lazy"></div>
+</section>
 
-<h2 id="fix">4. 음 고치기</h2>
-<p>악보 칸의 원본 위에 읽은 음이 점으로 보입니다. 박자가 맞지 않는 마디는 <b>주황색</b>으로 표시되니 그 마디부터 살펴보세요.</p>
-<table>
-  <tr><th>음 고치기</th><td>점을 누르면 그 둘레를 키운 창이 뜹니다. ▲▼로 높이, ♯♭로 반음, 온·2·4·8·16·32로 길이, <b>점</b>으로 점음표, <b>쉼표로</b>로 음표와 쉼표를 바꾸고, <b>지우기</b>·<b>되돌리기</b>를 씁니다.</td></tr>
-  <tr><th>음 넣기</th><td>컴퓨터에서는 빈 곳을 오른쪽 클릭, 휴대폰·태블릿에서는 빈 곳을 길게 누릅니다.</td></tr>
-  <tr><th>두 음 잇기</th><td><b class="k">Shift</b>를 누른 채 두 음을 차례로 누릅니다.</td></tr>
-  <tr><th>모두 되돌리기</th><td><b>고친 음 초기화</b>로 처음 읽은 대로 돌아가고, <b class="k">Ctrl</b>+<b class="k">Z</b>로 다시 살립니다.</td></tr>
-</table>
+<section class="step" id="s4">
+  <div>
+    <span class="num">4</span>
+    <h2>틀린 음 고치기</h2>
+    <p class="say">원본 위의 파란 점이 읽은 음입니다. 박자가 안 맞는 마디는 <b>주황색</b>으로 표시되니 그 마디부터 봅니다.</p>
+    <ul>
+      <li>점을 누르면 그 자리를 키운 고치는 창이 뜹니다.</li>
+      <li>빈 곳 오른쪽 클릭(휴대폰은 길게 누르기)으로 음을 넣습니다.</li>
+    </ul>
+    <div class="chips"><span>▲▼ 높이</span><span>♯ ♭ 반음</span><span>온·2·4·8·16·32 길이</span><span>점</span><span>쉼표로</span><span>지우기</span><span>되돌리기</span></div>
+  </div>
+  <div class="pics"><img src="guide/5-lens.jpg" width="1920" height="1140" alt="음 고치는 창" loading="lazy"></div>
+</section>
 
-<h2 id="listen">5. 들어 보기</h2>
-<p>아래 재생 막대의 ▶를 누르면 읽은 가락이 나오고, 원본의 점과 화면 장이 소리를 따라갑니다. 진행 막대를 눌러 원하는 곳부터 들을 수 있습니다. <b>빠르기</b>로 템포를, <b>조옮김</b>으로 반음씩 높이를 바꿉니다. 휴대폰에서는 ♩ 숫자를 누르면 두 설정이 펼쳐집니다.</p>
+<section class="step" id="s5">
+  <div>
+    <span class="num">5</span>
+    <h2>듣고 꾸미기</h2>
+    <p class="say">▶를 누르면 읽은 가락이 나오고, 원본의 점과 PPT 장이 소리를 따라갑니다. 빠르기와 조옮김은 재생 막대 오른쪽에 있습니다.</p>
+    <p class="say">톱니바퀴에서는 장당 줄 수, 오선·가사 크기, 바탕색(흰색·검은색), 가사 글꼴, 테두리를 정합니다.</p>
+    <p class="tip">높은음자리표와 조표는 장마다 윗줄에만, 박자표는 곡의 첫 줄에만 그려 화면이 깔끔합니다.</p>
+  </div>
+  <div class="pics"><img src="guide/6-player.jpg" width="1920" height="108" alt="재생 막대" loading="lazy"><img src="guide/7-setup.jpg" width="564" height="633" alt="장 꾸미기 창" loading="lazy" style="max-width: 300px; justify-self: center"></div>
+</section>
 
-<h2 id="look">6. 장 꾸미기</h2>
-<p>위 띠의 톱니바퀴를 누릅니다.</p>
-<table>
-  <tr><th>장당 줄</th><td>한 장에 들어갈 악보 줄 수(기본 2줄)</td></tr>
-  <tr><th>오선 크기</th><td>가사에 비해 악보를 크게·작게(100%가 기본)</td></tr>
-  <tr><th>가사 크기</th><td>가사 글자 크기(2.0이 기본). 슬라이더를 두 번 누르면 기본값으로 돌아갑니다</td></tr>
-  <tr><th>위아래</th><td>줄 전체를 위아래로 옮기기</td></tr>
-  <tr><th>바탕색</th><td>흰 바탕에 검은 악보, 또는 검은 바탕에 흰 악보</td></tr>
-  <tr><th>가사 글꼴</th><td>고딕 · 명조 · 주아 · 도현</td></tr>
-  <tr><th>테두리</th><td>글자와 음표 둘레에 테두리를 둘러 배경 위에서도 잘 보이게</td></tr>
-</table>
-<p>높은음자리표와 조표는 장마다 윗줄에만, 박자표는 곡의 첫 줄에만 그립니다.</p>
-
-<h2 id="out">7. 내보내기</h2>
-<table>
-  <tr><th>PPTX</th><td>화면 장을 1920×1080 슬라이드로. 첫 장 위쪽에 제목이 들어갑니다</td></tr>
-  <tr><th>PNG</th><td>장마다 투명 바탕 그림 한 장. 여러 장이면 ZIP 하나로 받습니다. 예배 화면 프로그램의 배경 위에 얹기 좋습니다</td></tr>
-  <tr><th>MusicXML</th><td>고친 음표를 MuseScore 같은 악보 프로그램에서 이어서 다룹니다</td></tr>
-  <tr><th>MP3</th><td>재생과 같은 가락 소리를 지금 빠르기·옮긴 조로. 연습용으로 나눠 주기 좋습니다</td></tr>
-</table>
+<section class="step" id="s6">
+  <div>
+    <span class="num">6</span>
+    <h2>받기</h2>
+    <p class="say">위 띠 오른쪽 <b class="k">내보내기</b>에서 필요한 것을 고릅니다.</p>
+    <div class="fmt">
+      <div class="main"><b>PPTX · 찬양 PPT</b>장마다 1920×1080 슬라이드, 첫 장에 제목. 바로 예배 화면에 씁니다.</div>
+      <div><b>PNG</b>장마다 투명 바탕 그림. 예배 프로그램의 배경 위에 얹기 좋습니다.</div>
+      <div><b>MP3</b>지금 빠르기·옮긴 조 그대로의 연습용 가락.</div>
+      <div><b>MusicXML</b>고친 음표를 MuseScore 같은 악보 프로그램으로.</div>
+    </div>
+  </div>
+  <div class="pics"><img src="guide/8-out.jpg" width="414" height="381" alt="내보내기 메뉴" loading="lazy" style="max-width: 280px; justify-self: center"></div>
+</section>
 
 <h2 id="faq">자주 묻는 질문</h2>
 <details><summary>무료인가요?</summary><p>네. 가입이나 설치 없이 브라우저에서 바로 무료로 씁니다.</p></details>

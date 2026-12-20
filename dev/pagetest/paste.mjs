@@ -20,7 +20,7 @@ const state = () => page.evaluate(() => ({
   text: document.getElementById('lyricIn').value, spans: document.querySelectorAll('.m-ln').length,
   lost: document.querySelectorAll('.gut .lost').length, slides: document.querySelectorAll('#out .slide').length, msg: document.getElementById('msg').textContent
 }));
-ok('첫 화면 안내', /가사 칸에 붙여 넣어/.test(await page.textContent('#empty')));
+ok('첫 화면 안내', /붙여넣기로/.test(await page.textContent('#empty')) && /붙여 넣어도 인식/.test(await page.getAttribute('#lyricIn', 'placeholder')));
 await page.fill('#lyricIn', lyric);
 await page.setInputFiles('#pick', img);
 await page.waitForFunction(() => /가사를 읽는 중/.test(document.getElementById('msg').textContent), null, { timeout: 60000 });

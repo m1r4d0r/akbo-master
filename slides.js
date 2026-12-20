@@ -1311,6 +1311,17 @@
   } catch (e) { /* 저장소를 못 쓰는 곳 */ }
   $('tgDots').onclick = () => { st.dots = !st.dots; $('tgDots').setAttribute('aria-pressed', String(st.dots)); if (!st.dots) st.nsel = null; paintNotes(); };
 
+  /* ---------- 도움말 창: 사용법 · 개인정보 처리방침 ---------- */
+  const infoTab = page => {
+    for (const t of document.querySelectorAll('[data-info]')) t.setAttribute('aria-selected', String(t.dataset.info === page));
+    if (!$('infoFrame').src.endsWith(page)) $('infoFrame').src = page;
+  };
+  $('infoBtn').onclick = () => { closePops(); infoTab(($('infoFrame').src.match(/[^/]+$/) || ['guide.html'])[0]); $('infoDlg').showModal(); };
+  for (const t of document.querySelectorAll('[data-info]')) t.onclick = () => infoTab(t.dataset.info);
+  $('infoClose').onclick = () => $('infoDlg').close();
+  $('infoDlg').addEventListener('click', e => { if (e.target === $('infoDlg')) $('infoDlg').close(); });
+  $('infoDlg').addEventListener('close', () => $('infoBtn').focus());
+
   /* ---------- 떠 있는 칸: 조표 고르기 · 내보내기 · 장 꾸미기 ---------- */
   const POPS = [['keyChip', 'keyPop'], ['tgOut', 'outMenu'], ['tgSetup', 'setup']];
   function closePops(except) {

@@ -174,9 +174,20 @@
   border-radius: 10px;
   background: var(--canvas);
 }
-.empty p { margin: 0; }
-.empty-links { margin-top: 12px !important; font-size: 13px; }
-.empty-links a { color: var(--accent); }
+.empty p { margin: 0; line-height: 1.7; }
+.empty b { color: var(--ink); }
+.empty-sub { margin-top: 6px !important; font-size: 13px; opacity: .85; }
+/* 도움말 창: 사용법·개인정보 처리방침 페이지를 그대로 띄운다 */
+.info-dlg { width: min(880px, 94vw); height: min(86vh, 900px); max-width: none; max-height: none; padding: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); box-shadow: 0 24px 60px rgba(0,0,0,.28); overflow: hidden; }
+.info-dlg[open] { display: flex; flex-direction: column; }
+.info-dlg::backdrop { background: rgba(10, 30, 27, .45); }
+.info-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.info-head .seg { margin-right: auto; }
+.info-head .seg button[aria-selected="true"] { background: var(--surface); box-shadow: 0 1px 2px rgb(14 43 40 / .15); font-weight: 700; }
+.info-head .x { width: 40px; height: 40px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); font-size: 15px; cursor: pointer; }
+.info-head .x:hover { background: var(--canvas); }
+.info-dlg iframe { flex: 1; width: 100%; border: 0; background: var(--canvas); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* 가사 대본: 한 줄이 악보 한 줄, 빈 줄이 장을 바꾸는 자리다.
    줄이 접히지 않게 해서 글의 줄과 화면의 줄이 늘 같다(왼쪽 여백의 표시가 줄에 맞는다) */
 .lyric { grid-area: lyric; }
@@ -441,3 +452,8 @@ body.playing .bar .play .i-pause { display: block; }
 /* 위 띠의 떠 있는 칸이 원본 위의 점보다 위에 오도록 */
 .cutting .top { z-index: 30; }
 .cutting .work { position: relative; z-index: 0; }
+
+@media (max-width: 700px) {
+  .info-dlg { width: 100vw; height: 92dvh; margin: auto 0 0; border-radius: 18px 18px 0 0; border-bottom: 0; }
+}
+@media (pointer: coarse) { .empty-sub { display: none; } }
