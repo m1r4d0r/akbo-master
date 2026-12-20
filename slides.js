@@ -1193,38 +1193,71 @@
     }
     lock(false);
   }
-  /* ---------- 예배온에서 열었을 때 ----------
-     예배온 Studio가 ?from=yebaeon 으로 이 페이지를 새 탭에 열면, 연 쪽(opener)과 인사를 나눈 뒤에만
-     내보내기에 [예배온 문서로 보내기]가 생기고 광고를 띄우지 않는다(window.AKBO_NO_ADS).
-     보내기는 만든 PPTX를 연 쪽에 postMessage로 넘기고, 예배온이 그것을 PPT 가져오기(악보 용도)로 연다. */
+  /* ---------- 예배온 연동 ----------
+     두 길이 있다.
+     1) 예배온 Studio가 ?from=yebaeon 으로 이 페이지를 새 탭에 연 경우: 연 쪽(opener)과 인사를 나눈 뒤에만
+        [예배온 문서로 보내기]가 생기고, 제목이 곡 이름으로 채워지고, 광고를 띄우지 않는다(window.AKBO_NO_ADS).
+        보내기는 만든 PPTX를 연 쪽에 postMessage로 넘긴다.
+     2) 예배온용 주소(/yebaeon → ?to=yebaeon)로 바로 연 경우: [예배온 문서로 보내기]가 늘 보인다(광고는 그대로).
+        누르면 예배온을 새 탭으로 열고(?from=akbo), 그 탭이 준비됐다고 알리면 PPTX를 넘긴다. 예배온은 입장한 뒤 가져오기 창을 연다.
+        1)의 연 쪽 탭이 닫혔을 때도 이 길로 보낸다.
+     어느 쪽이든 예배온이 그것을 PPT 가져오기(악보 용도)로 열고, 받았다고 답한다(yebaeon-got). */
   const YEB_ORIGINS = ['https://yebaeon.grace-jean-p.workers.dev'];
-  let yeb = null, yebTitle = '';
+  const LOCAL = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/;
+  let yeb = null, yebTitle = '', yebHome = YEB_ORIGINS[0], yebTab = null;
   (() => {
-    const q = new URLSearchParams(location.search);
-    if (q.get('from') !== 'yebaeon' || !window.opener) return;
-    const local = q.get('yo');
-    const allowed = YEB_ORIGINS.concat(local && /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(local) ? [local] : []);
+    const q = new URLSearchParams(location.search), local = q.get('yo');
+    const allowed = YEB_ORIGINS.concat(local && LOCAL.test(local) ? [local] : []);
+    const viaOpener = q.get('from') === 'yebaeon' && !!window.opener, direct = q.get('to') === 'yebaeon';
+    if (!viaOpener && !direct) return;
+    if (local && LOCAL.test(local)) yebHome = local;
+    if (direct) {
+      document.body.classList.add('to-yebaeon');
+      $('saveYeb').hidden = false;
+      say('예배온 연동 주소입니다. 악보를 올려 다 고친 뒤 내보내기 › 예배온 문서로 보내기를 누르면 예배온이 새 탭으로 열려 가져오기 창에 들어갑니다.');
+    }
     addEventListener('message', e => {
-      if (e.source !== window.opener || !allowed.includes(e.origin) || !e.data || typeof e.data !== 'object') return;
-      if (e.data.type === 'yebaeon-hello') {
-        yeb = { win: e.source, origin: e.origin };
-        window.AKBO_NO_ADS = true;
-        document.body.classList.add('from-yebaeon');
-        $('saveYeb').hidden = false;
-        const t = String(e.data.title || '').slice(0, 80);
-        if (t) { yebTitle = t; if (!st.title.trim()) { st.title = t; $('titleIn').value = t; if (st.plan) replan(); } }
-        say(st.model ? '예배온에서 열었습니다. 다 고친 뒤 내보내기 › 예배온 문서로 보내기를 누르세요.' : '예배온에서 열었습니다. 악보를 올리고, 다 고친 뒤 내보내기 › 예배온 문서로 보내기를 누르세요.');
-      } else if (e.data.type === 'yebaeon-got' && yeb && e.origin === yeb.origin) {
-        say('예배온이 받았습니다. 예배온 탭의 가져오기 창에서 확인하고 [문서 추가]를 누르세요.');
+      if (!allowed.includes(e.origin) || !e.data || typeof e.data !== 'object') return;
+      if (viaOpener && e.source === window.opener) {
+        if (e.data.type === 'yebaeon-hello') {
+          yeb = { win: e.source, origin: e.origin };
+          window.AKBO_NO_ADS = true;
+          document.body.classList.add('from-yebaeon');
+          $('saveYeb').hidden = false;
+          const t = String(e.data.title || '').slice(0, 80);
+          if (t) { yebTitle = t; if (!st.title.trim()) { st.title = t; $('titleIn').value = t; if (st.plan) replan(); } }
+          say(st.model ? '예배온에서 열었습니다. 다 고친 뒤 내보내기 › 예배온 문서로 보내기를 누르세요.' : '예배온에서 열었습니다. 악보를 올리고, 다 고친 뒤 내보내기 › 예배온 문서로 보내기를 누르세요.');
+        } else if (e.data.type === 'yebaeon-got') say('예배온이 받았습니다. 예배온 탭의 가져오기 창에서 확인하고 [문서 추가]를 누르세요.');
+      } else if (yebTab && e.source === yebTab.win) {
+        if (e.data.type === 'yebaeon-ready') { yebTab.ready = true; yebFlush(); }
+        else if (e.data.type === 'yebaeon-got') say('예배온이 받았습니다. 예배온 탭의 가져오기 창에서 확인하고 [문서 추가]를 누르세요.');
       }
     });
-    for (const o of allowed) { try { window.opener.postMessage({ type: 'akbo-hello' }, o); } catch (e) { /* 다른 곳의 창 */ } }
+    if (viaOpener) for (const o of allowed) { try { window.opener.postMessage({ type: 'akbo-hello' }, o); } catch (e) { /* 다른 곳의 창 */ } }
   })();
+  // 2)의 길: 단추를 누르는 순간(팝업 차단에 안 걸리게) 예배온 탭을 연다. 이미 열어 둔 탭이 살아 있으면 그대로 쓴다
+  function yebOpenTab() {
+    if (yeb && !yeb.win.closed) return true;
+    if (yebTab && !yebTab.win.closed && yebTab.ready) { yebTab.msg = null; return true; }
+    const url = new URL('/', yebHome);
+    url.searchParams.set('from', 'akbo');
+    if (LOCAL.test(yebHome)) url.searchParams.set('akbo', location.origin);
+    const w = window.open(url.href, 'yebaeon');
+    if (!w) { say('예배온 탭을 열지 못했습니다. 브라우저의 팝업 차단을 풀어 주세요.'); return false; }
+    yebTab = { win: w, ready: false, msg: null };
+    return true;
+  }
+  function yebFlush() {
+    if (!yebTab || !yebTab.ready || !yebTab.msg || yebTab.win.closed) return;
+    const m = yebTab.msg; yebTab.msg = null;
+    yebTab.win.postMessage(m, yebHome, [m.bytes]);
+  }
   function toYeb(bytes, title, n) {
-    if (!yeb || yeb.win.closed) { say('예배온 탭이 닫혀 있어 보낼 수 없습니다. PPTX로 받아 예배온의 PPT 가져오기에 넣어 주세요.'); return; }
-    const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-    yeb.win.postMessage({ type: 'akbo-pptx', title, slides: n, bytes: buf }, yeb.origin, [buf]);
-    say(`${n}장을 예배온으로 보냈습니다.`);
+    const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), msg = { type: 'akbo-pptx', title, slides: n, bytes: buf };
+    if (yeb && !yeb.win.closed) { yeb.win.postMessage(msg, yeb.origin, [buf]); say(`${n}장을 예배온으로 보냈습니다.`); return; }
+    if (!yebTab || yebTab.win.closed) { say('예배온 탭이 닫혀 있어 보낼 수 없습니다. 다시 눌러 주세요.'); return; }
+    yebTab.msg = msg; yebFlush();
+    say(`${n}장을 예배온 탭으로 보냈습니다. 예배온에 입장하면 가져오기 창이 열립니다.`);
   }
   const baseName = () => st.title.trim().replace(/[\\/:*?"<>|]/g, ' ') || '악보';
   // MusicXML: 고친 음표(지운 음은 빼고, 넣은 음은 넣고)를 마디 그대로 적는다. 조표는 고른 조표, 빠르기는 재생 막대의 빠르기
@@ -1655,7 +1688,7 @@
   $('titleIn').oninput = e => { st.title = e.target.value; clearTimeout(typing); typing = setTimeout(replan, 350); };
   $('lyricIn').oninput = e => { st.text = e.target.value; clearTimeout(typing); typing = setTimeout(() => { replan(); caret(); }, 200); };
   $('save').onclick = () => { closePops(); save('pptx'); };
-  $('saveYeb').onclick = () => { closePops(); save('yeb'); };
+  $('saveYeb').onclick = () => { closePops(); if (yebOpenTab()) save('yeb'); };
   $('savePng').onclick = () => { closePops(); save('png'); };
   $('saveXml').onclick = () => { closePops(); saveXml(); };
   $('saveMp3').onclick = () => { closePops(); saveMp3(); };

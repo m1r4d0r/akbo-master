@@ -19,7 +19,12 @@ https://akbomaster.com 에서 씁니다(GitHub Pages, 맨 위 폴더가 그대�
 
 ## 예배온 연동
 
-예배온 Studio의 [악보 마스터에서 만들기](악보 필요 창, PPT 가져오기 창)가 이 페이지를 `?from=yebaeon`으로 새 탭에 엽니다. 연 쪽(opener)이 예배온 주소(`https://yebaeon.grace-jean-p.workers.dev`)에서 인사(`yebaeon-hello`, 곡 제목)를 보내 와야만 내보내기 맨 위에 **예배온 문서로 보내기**가 생기고, 제목 칸이 그 곡 제목으로 채워지며, 광고를 띄우지 않습니다(`window.AKBO_NO_ADS`). 보내기는 PPTX 바이트를 연 쪽에 `postMessage`(`akbo-pptx`)로 넘기고, 예배온은 그것을 PPT 가져오기(악보 용도·악보찬양)로 열어 받았다고 답합니다(`yebaeon-got`). 저장은 예배온의 [문서 추가]가 합니다. 시험할 때만 `yo`에 준 localhost 주소도 받습니다(`node pagetest/yebaeon.mjs 악보.png`).
+두 길이 있습니다.
+
+1. **예배온에서 열기**: 예배온 Studio의 [악보 마스터에서 만들기](악보 필요 창, PPT 가져오기 창)가 이 페이지를 `?from=yebaeon`으로 새 탭에 엽니다. 연 쪽(opener)이 예배온 주소(`https://yebaeon.grace-jean-p.workers.dev`)에서 인사(`yebaeon-hello`, 곡 제목)를 보내 와야만 내보내기 맨 위에 **예배온 문서로 보내기**가 생기고, 제목 칸이 그 곡 제목으로 채워지며, 광고를 띄우지 않습니다(`window.AKBO_NO_ADS`). 보내기는 PPTX 바이트를 연 쪽에 `postMessage`(`akbo-pptx`)로 넘깁니다.
+2. **예배온용 주소** `https://akbomaster.com/yebaeon`(→ `/?to=yebaeon`): 바로 열어도 **예배온 문서로 보내기**가 늘 보입니다. 누가 열어도 되는 주소라 광고 규칙은 보통 첫 화면과 같습니다. 누르는 순간 예배온 Studio를 `?from=akbo`로 새 탭에 열고, 그 탭이 준비됐다고 알리면(`yebaeon-ready`) PPTX를 넘깁니다. 예배온은 입장하지 않았으면 받아 두었다가 입장한 뒤 엽니다. 다시 누르면 열어 둔 같은 탭으로 보냅니다. 1)에서 연 쪽 탭이 닫혔을 때도 이 길로 보냅니다.
+
+어느 쪽이든 예배온은 받은 PPTX를 PPT 가져오기(악보 용도·악보찬양)로 열고 받았다고 답합니다(`yebaeon-got`). 저장은 예배온의 [문서 추가]가 합니다. 시험할 때만 `yo`(악보 마스터 쪽)·`akbo`(예배온 쪽)에 준 localhost 주소도 받습니다(`node pagetest/yebaeon.mjs 악보.png`).
 
 ## 파일
 
