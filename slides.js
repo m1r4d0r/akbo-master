@@ -1036,7 +1036,7 @@
     $('tabOut').textContent = n || '';
     $('save').disabled = $('savePng').disabled = !n;
     // 음표 파일(MusicXML)과 소리(WAV)는 다시 그린 악보(엔진이 읽은 음표)가 있어야 한다
-    $('saveXml').disabled = $('saveWav').disabled = !st.score;
+    $('saveXml').disabled = $('saveMp3').disabled = $('saveWav').disabled = !st.score;
     // 가사 칸 머리: 대본의 줄 수와 악보에서 못 찾은 줄
     const sc = st.plan.script, lost = sc ? sc.filter(r => !r.ok).length : 0;
     $('lyrCount').textContent = sc ? `${sc.length}줄` + (lost ? ` · 못 찾은 줄 ${lost}` : '') : '';
@@ -1209,12 +1209,12 @@
     try { await deliver(new TextEncoder().encode(GarakExport.musicXML(song)), baseName() + '.musicxml', 'application/vnd.recordare.musicxml+xml'); say('MusicXML로 받았습니다. MuseScore 같은 악보 프로그램에서 열 수 있습니다.'); }
     catch (e) { say(e && e.code === 'declined' ? '받기를 취소했습니다.' : 'MusicXML을 받지 못했습니다.'); }
   }
-  // WAV: 재생과 같은 소리를 지금 빠르기·옮긴 조로 처음부터 끝까지 적는다(22.05kHz 한 소리길, 16비트)
-  async function saveWav() {
+  // 소리 파일: 재생과 같은 소리를 지금 빠르기·옮긴 조로 처음부터 끝까지 적는다(22.05kHz 한 소리길)
+  async function renderSong() {
     const list = events();
-    if (!list.length) return;
+    if (!list.length) return null;
     const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-    if (!OAC) { say('이 브라우저에서는 소리 파일을 만들 수 없습니다.'); return; }
+    if (!OAC) { say('이 브라우저에서는 소리 파일을 만들 수 없습니다.'); return null; }
     say('소리 파일을 만드는 중입니다.');
     const rate = 22050, secs = P.total * spb() + 1, ctx = new OAC(1, Math.ceil(secs * rate), rate);
     for (const e of list) {
@@ -1222,18 +1222,53 @@
       const vol = 0.16 / Math.sqrt(e.hs.length);
       for (const h of e.hs) voice(midiOf(h) + P.tr, 0.05 + e.beat * spb(), e.len * spb(), vol, ctx);
     }
-    const buf = await ctx.startRendering(), d = buf.getChannelData(0);
+    const d = (await ctx.startRendering()).getChannelData(0);
     let peak = 0;
     for (let i = 0; i < d.length; i++) peak = Math.max(peak, Math.abs(d[i]));
-    const gain = peak > 0 ? Math.min(4, 0.9 / peak) : 1;
-    const out = new DataView(new ArrayBuffer(44 + d.length * 2));
-    const str = (o, t) => { for (let i = 0; i < t.length; i++) out.setUint8(o + i, t.charCodeAt(i)); };
-    str(0, 'RIFF'); out.setUint32(4, 36 + d.length * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
-    out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true); out.setUint32(24, rate, true);
-    out.setUint32(28, rate * 2, true); out.setUint16(32, 2, true); out.setUint16(34, 16, true); str(36, 'data'); out.setUint32(40, d.length * 2, true);
-    for (let i = 0; i < d.length; i++) out.setInt16(44 + i * 2, Math.max(-1, Math.min(1, d[i] * gain)) * 32767, true);
-    try { await deliver(new Uint8Array(out.buffer), baseName() + '.wav', 'audio/wav'); say(`소리 파일(${Math.round(secs)}초)을 받았습니다.`); }
+    const gain = peak > 0 ? Math.min(4, 0.9 / peak) : 1, pcm = new Int16Array(d.length);
+    for (let i = 0; i < d.length; i++) pcm[i] = Math.max(-1, Math.min(1, d[i] * gain)) * 32767;
+    return { pcm, rate, secs };
+  }
+  async function saveAudio(kind) {
+    let bytes, snd;
+    try {
+      if (kind === 'mp3') await needLame();
+      snd = await renderSong();
+      if (!snd) return;
+      bytes = kind === 'mp3' ? mp3Of(snd) : wavOf(snd);
+    } catch (e) { say('소리 파일을 만들지 못했습니다.'); return; }
+    const type = kind === 'mp3' ? 'audio/mpeg' : 'audio/wav';
+    try { await deliver(bytes, baseName() + '.' + kind, type); say(`소리 파일(${kind.toUpperCase()}, ${Math.round(snd.secs)}초)을 받았습니다.`); }
     catch (e) { say(e && e.code === 'declined' ? '받기를 취소했습니다.' : '소리 파일을 받지 못했습니다.'); }
+  }
+  function wavOf({ pcm, rate }) {
+    const out = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+    const str = (o, t) => { for (let i = 0; i < t.length; i++) out.setUint8(o + i, t.charCodeAt(i)); };
+    str(0, 'RIFF'); out.setUint32(4, 36 + pcm.length * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+    out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, 1, true); out.setUint32(24, rate, true);
+    out.setUint32(28, rate * 2, true); out.setUint16(32, 2, true); out.setUint16(34, 16, true); str(36, 'data'); out.setUint32(40, pcm.length * 2, true);
+    for (let i = 0; i < pcm.length; i++) out.setInt16(44 + i * 2, pcm[i], true);
+    return new Uint8Array(out.buffer);
+  }
+  // MP3: lamejs(audio/lame.min.js)로 64kbps 한 소리길. 인코더는 MP3를 고를 때 한 번만 불러온다
+  let lameP = null;
+  function needLame() {
+    if (window.lamejs && window.lamejs.Mp3Encoder) return Promise.resolve();
+    return lameP || (lameP = new Promise((ok, no) => {
+      const sc = document.createElement('script');
+      sc.src = 'audio/lame.min.js';
+      sc.onload = () => window.lamejs && window.lamejs.Mp3Encoder ? ok() : no(new Error('lame'));
+      sc.onerror = () => { lameP = null; no(new Error('lame')); };
+      document.head.append(sc);
+    }));
+  }
+  function mp3Of({ pcm, rate }) {
+    const enc = new window.lamejs.Mp3Encoder(1, rate, 64), parts = [];
+    for (let i = 0; i < pcm.length; i += 1152) { const c = enc.encodeBuffer(pcm.subarray(i, i + 1152)); if (c.length) parts.push(c); }
+    const end = enc.flush(); if (end.length) parts.push(end);
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
+    return out;
   }
   // 파일 건네기: 아티팩트 안에서는 그쪽의 받기 창으로, 그 밖에서는 브라우저 내려받기로
   async function deliver(bytes, name, type) {
@@ -1587,5 +1622,6 @@
   $('save').onclick = () => { closePops(); save('pptx'); };
   $('savePng').onclick = () => { closePops(); save('png'); };
   $('saveXml').onclick = () => { closePops(); saveXml(); };
-  $('saveWav').onclick = () => { closePops(); saveWav(); };
+  $('saveMp3').onclick = () => { closePops(); saveAudio('mp3'); };
+  $('saveWav').onclick = () => { closePops(); saveAudio('wav'); };
 })();

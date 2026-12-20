@@ -100,7 +100,7 @@ const w1 = await page.evaluate(() => document.querySelector('.sheet').offsetWidt
 say('접기·너비', folded[0] && folded[1] < 70 && Math.abs(w0 - 120 - w1) < 8, `접힘 ${folded[1]}px, 너비 ${w0} → ${w1}`);
 await page.evaluate(() => localStorage.clear());
 
-// 7. 내보내기: MusicXML과 WAV
+// 7. 내보내기: MusicXML, WAV, MP3
 const { readFileSync } = await import('fs');
 const [dx] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), page.click('#tgOut').then(() => page.click('#saveXml'))]);
 const xml = readFileSync(await dx.path(), 'utf8');
@@ -108,6 +108,15 @@ const [dw] = await Promise.all([page.waitForEvent('download', { timeout: 120000 
 const wav = readFileSync(await dw.path());
 const nNotes = (xml.match(/<note>/g) || []).length;
 say('MusicXML·WAV 받기', nNotes > 20 && /<fifths>/.test(xml) && wav.toString('ascii', 0, 4) === 'RIFF' && wav.length > 44 + 22050 * 2 * 5, `음 ${nNotes}개, ${dx.suggestedFilename()}, WAV ${Math.round(wav.length / 1024)}KB`);
+const [dm] = await Promise.all([page.waitForEvent('download', { timeout: 120000 }), page.click('#tgOut').then(() => page.click('#saveMp3'))]);
+const mp3 = readFileSync(await dm.path());
+const wavSecs = (wav.length - 44) / (22050 * 2);
+const mp3Secs = await page.evaluate(async b64 => {
+  const bin = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const ac = new (window.OfflineAudioContext)(1, 1, 22050);
+  try { return (await ac.decodeAudioData(bin.buffer)).duration; } catch (e) { return -1; }
+}, mp3.toString('base64'));
+say('MP3 받기', dm.suggestedFilename().endsWith('.mp3') && mp3[0] === 0xFF && (mp3[1] & 0xE0) === 0xE0 && Math.abs(mp3Secs - wavSecs) < 1 && mp3.length < wav.length / 3, `${dm.suggestedFilename()} ${Math.round(mp3.length / 1024)}KB, ${mp3Secs.toFixed(1)}초(WAV ${wavSecs.toFixed(1)}초)`);
 await page.evaluate(() => localStorage.clear());
 await page.goto(site.url + 'slides.html');
 await page.waitForURL(/index\.html/, { timeout: 10000 });
