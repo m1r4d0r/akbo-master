@@ -1,7 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="205 204.5 614 614">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0e817a"/><stop offset="1" stop-color="#0b645e"/></linearGradient></defs>
   <path d="M271 299V292a36 36 0 0 1 36-36H717a36 36 0 0 1 36 36V299Z" fill="#81dbcf"/>
-  <rect x="205" y="329" width="614" height="439" rx="40" fill="#f0f6f4"/>
-  <g fill="#0c6561">
+  <rect x="205" y="329" width="614" height="439" rx="40" fill="url(#g)"/>
+  <g fill="#f0f6f4">
     <ellipse cx="418" cy="642" rx="50" ry="40" transform="rotate(-20 418 642)"/>
     <ellipse cx="576" cy="613" rx="50" ry="40" transform="rotate(-20 576 613)"/>
     <rect x="440" y="470" width="28" height="172"/>
