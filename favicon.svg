@@ -1,17 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs>
-    <linearGradient id="f" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0b817a"/>
-      <stop offset="1" stop-color="#086760"/>
-    </linearGradient>
-  </defs>
-  <rect x="9" y="3" width="46" height="30" rx="5" fill="#7fdccd"/>
-  <rect x="2" y="11" width="60" height="50" rx="8" fill="url(#f)"/>
-  <g fill="#fff">
-    <ellipse cx="22" cy="48" rx="7.2" ry="5.6" transform="rotate(-20 22 48)"/>
-    <ellipse cx="43" cy="43.5" rx="7.2" ry="5.6" transform="rotate(-20 43 43.5)"/>
-    <rect x="25.6" y="24" width="4" height="24"/>
-    <rect x="46.6" y="19.5" width="4" height="24"/>
-    <path d="M25.6 22.6 L50.6 17.4 L50.6 24.4 L25.6 29.6 Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="205 204.5 614 614">
+  <path d="M271 299V292a36 36 0 0 1 36-36H717a36 36 0 0 1 36 36V299Z" fill="#81dbcf"/>
+  <rect x="205" y="329" width="614" height="439" rx="40" fill="#f0f6f4" stroke="#0b817a" stroke-width="16"/>
+  <g fill="#0c6561">
+    <ellipse cx="418" cy="642" rx="50" ry="40" transform="rotate(-20 418 642)"/>
+    <ellipse cx="576" cy="613" rx="50" ry="40" transform="rotate(-20 576 613)"/>
+    <rect x="440" y="470" width="28" height="172"/>
+    <rect x="599" y="440" width="27" height="173"/>
+    <path d="M440 442.2 L612 410 Q626 407.5 626 421 L626 475.3 L440 510.3 Z"/>
   </g>
 </svg>
