@@ -1198,7 +1198,7 @@
   /* ---------- 예배온 연동 ----------
      두 길이 있다.
      1) 예배온 Studio가 ?from=yebaeon 으로 이 페이지를 새 탭에 연 경우: 연 쪽(opener)과 인사를 나눈 뒤에만
-        [예배온 문서로 보내기]가 생기고, 제목이 곡 이름으로 채워지고, 광고를 띄우지 않는다(window.AKBO_NO_ADS).
+        [예배온 문서로 보내기]가 생기고, 제목이 곡 이름으로 채워진다. ?from=yebaeon 주소에는 index.html 머리가 애드센스를 불러오지 않는다.
         보내기는 만든 PPTX를 연 쪽에 postMessage로 넘긴다.
      2) 예배온용 주소(/yebaeon → ?to=yebaeon)로 바로 연 경우: [예배온 문서로 보내기]가 늘 보인다(광고는 그대로).
         누르면 예배온을 새 탭으로 열고(?from=akbo), 그 탭이 준비됐다고 알리면 PPTX를 넘긴다. 예배온은 입장한 뒤 가져오기 창을 연다.
@@ -1223,7 +1223,6 @@
       if (viaOpener && e.source === window.opener) {
         if (e.data.type === 'yebaeon-hello') {
           yeb = { win: e.source, origin: e.origin };
-          window.AKBO_NO_ADS = true;
           document.body.classList.add('from-yebaeon');
           $('saveYeb').hidden = false;
           const t = String(e.data.title || '').slice(0, 80);

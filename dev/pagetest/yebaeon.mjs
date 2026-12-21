@@ -15,6 +15,9 @@ await new Promise(r => yebSrv.listen(0, '127.0.0.1', r));
 const yebOrigin = 'http://127.0.0.1:' + yebSrv.address().port;
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+// 애드센스는 실제로 받지 않고, 불러오려 했는지만 본다
+await ctx.route(/googlesyndication\.com/, r => r.fulfill({ contentType: 'text/javascript', body: '' }));
+const ADS = () => !!document.querySelector('script[src*="adsbygoogle"]');
 const errs = [];
 let failed = false;
 const say = (name, pass, info) => { if (!pass) failed = true; console.log(name, pass ? '통과' : '실패', info === undefined ? '' : info); };
@@ -23,14 +26,14 @@ try {
   const plain = await ctx.newPage();
   await plain.goto(site.url + 'index.html?from=yebaeon&yo=' + encodeURIComponent(yebOrigin));
   await plain.waitForTimeout(600);
-  say('opener 없이 열면 숨김', await plain.evaluate(() => document.getElementById('saveYeb').hidden && !window.AKBO_NO_ADS));
+  say('opener 없이 열면 숨김(?from=yebaeon이라 광고도 안 불러옴)', await plain.evaluate(ADS) === false && await plain.evaluate(() => document.getElementById('saveYeb').hidden));
   await plain.close();
   const yeb = await ctx.newPage();
   await yeb.goto(yebOrigin + '/');
   const [akbo] = await Promise.all([ctx.waitForEvent('page'), yeb.evaluate(u => { window.w = window.open(u, 'akbomaster'); }, site.url + 'index.html?from=yebaeon&yo=' + encodeURIComponent(yebOrigin))]);
   akbo.on('pageerror', e => errs.push(e.message));
   await akbo.waitForFunction(() => !document.getElementById('saveYeb').hidden, null, { timeout: 15000 });
-  const s1 = await akbo.evaluate(() => ({ title: document.getElementById('titleIn').value, noAds: window.AKBO_NO_ADS === true, cls: document.body.classList.contains('from-yebaeon') }));
+  const s1 = await akbo.evaluate(() => ({ title: document.getElementById('titleIn').value, noAds: !document.querySelector('script[src*="adsbygoogle"]'), cls: document.body.classList.contains('from-yebaeon') }));
   say('인사하면 보내기 항목·제목·광고 끔', s1.title === '시험 찬양' && s1.noAds && s1.cls, JSON.stringify(s1));
   await akbo.setInputFiles('#pick', img);
   await akbo.waitForFunction(() => !document.getElementById('saveYeb').disabled && !/읽는 중/.test(document.getElementById('msg').textContent), null, { timeout: 180000 });
@@ -49,7 +52,7 @@ try {
   direct.on('pageerror', e => errs.push(e.message));
   await direct.goto(site.url + 'index.html?to=yebaeon&yo=' + encodeURIComponent(yebOrigin));
   await direct.waitForTimeout(500);
-  const d1 = await direct.evaluate(() => ({ shown: !document.getElementById('saveYeb').hidden, noAds: !!window.AKBO_NO_ADS, msg: document.getElementById('msg').textContent }));
+  const d1 = await direct.evaluate(() => ({ shown: !document.getElementById('saveYeb').hidden, noAds: !document.querySelector('script[src*="adsbygoogle"]'), msg: document.getElementById('msg').textContent }));
   say('예배온용 주소: 보내기 항목(광고는 그대로)', d1.shown && !d1.noAds && /예배온 연동 주소/.test(d1.msg), JSON.stringify(d1));
   await direct.setInputFiles('#pick', img);
   await direct.waitForFunction(() => !document.getElementById('saveYeb').disabled && !/읽는 중/.test(document.getElementById('msg').textContent), null, { timeout: 180000 });

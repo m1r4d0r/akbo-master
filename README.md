@@ -21,7 +21,7 @@ https://akbomaster.com 에서 씁니다(GitHub Pages, 맨 위 폴더가 그대�
 
 두 길이 있습니다.
 
-1. **예배온에서 열기**: 예배온 Studio의 [악보 마스터에서 만들기](악보 필요 창, PPT 가져오기 창)가 이 페이지를 `?from=yebaeon`으로 새 탭에 엽니다. 연 쪽(opener)이 예배온 주소(`https://yebaeon.grace-jean-p.workers.dev`)에서 인사(`yebaeon-hello`, 곡 제목)를 보내 와야만 내보내기 맨 위에 **예배온 문서로 보내기**가 생기고, 제목 칸이 그 곡 제목으로 채워지며, 광고를 띄우지 않습니다(`window.AKBO_NO_ADS`). 보내기는 PPTX 바이트를 연 쪽에 `postMessage`(`akbo-pptx`)로 넘깁니다.
+1. **예배온에서 열기**: 예배온 Studio의 [악보 마스터에서 만들기](악보 필요 창, PPT 가져오기 창)가 이 페이지를 `?from=yebaeon`으로 새 탭에 엽니다. 연 쪽(opener)이 예배온 주소(`https://yebaeon.grace-jean-p.workers.dev`)에서 인사(`yebaeon-hello`, 곡 제목)를 보내 와야만 내보내기 맨 위에 **예배온 문서로 보내기**가 생기고, 제목 칸이 그 곡 제목으로 채워집니다. `?from=yebaeon` 주소에는 `index.html` 머리가 애드센스를 불러오지 않아 광고가 뜨지 않습니다. 보내기는 PPTX 바이트를 연 쪽에 `postMessage`(`akbo-pptx`)로 넘깁니다.
 2. **예배온용 주소** `https://akbomaster.com/yebaeon`(→ `/?to=yebaeon`): 바로 열어도 **예배온 문서로 보내기**가 늘 보입니다. 누가 열어도 되는 주소라 광고 규칙은 보통 첫 화면과 같습니다. 누르는 순간 예배온 Studio를 `?from=akbo`로 새 탭에 열고, 그 탭이 준비됐다고 알리면(`yebaeon-ready`) PPTX를 넘깁니다. 예배온은 입장하지 않았으면 받아 두었다가 입장한 뒤 엽니다. 다시 누르면 열어 둔 같은 탭으로 보냅니다. 1)에서 연 쪽 탭이 닫혔을 때도 이 길로 보냅니다.
 
 어느 쪽이든 예배온은 받은 PPTX를 PPT 가져오기(악보 용도·악보찬양)로 열고 받았다고 답합니다(`yebaeon-got`). 저장은 예배온의 [문서 추가]가 합니다. 시험할 때만 `yo`(악보 마스터 쪽)·`akbo`(예배온 쪽)에 준 localhost 주소도 받습니다(`node pagetest/yebaeon.mjs 악보.png`).
@@ -42,7 +42,7 @@ https://akbomaster.com 에서 씁니다(GitHub Pages, 맨 위 폴더가 그대�
 | `pptx.js` | 장 그림들을 PPTX로 묶기(ZIP과 OOXML을 직접 씀). PNG 받기도 여기의 ZIP 묶기를 씁니다 |
 | `guide.html` `privacy.html` `doc.css` | 사용법(단계별 화면)·자주 묻는 질문과 개인정보 처리방침. 첫 화면 위 띠의 정보(i) 단추가 이 두 페이지를 창 안에 띄웁니다(창 안에서는 페이지 머리를 감춤) |
 | `guide/` | 사용법 그림과 예제 악보(직접 지은 곡 "기쁨의 노래"). 예제 악보는 `node dev/demo.mjs guide/demo-score.png`, 그림은 `node dev/guideshots.mjs`로 다시 만듭니다 |
-| `robots.txt` `sitemap.xml` `favicon.svg` `og.jpg` `apple-touch-icon.png` | 검색 로봇 안내, 사이트 지도, 탭 아이콘, 공유 미리보기 그림. 페이지를 더하면 `sitemap.xml`에도 적습니다 |
+| `robots.txt` `sitemap.xml` `ads.txt` `favicon.svg` `og.jpg` `apple-touch-icon.png` | 검색 로봇 안내, 사이트 지도, 애드센스 판매자 확인, 탭 아이콘(상단 로고도 같은 파일), 공유 미리보기 그림. 애드센스 코드는 각 페이지 머리에 있습니다(게시자 ca-pub-4469982810106592). 페이지를 더하면 `sitemap.xml`에도 적습니다 |
 | `audio/lame.min.js` | MP3 인코더 lamejs 1.2.1(LGPL-3.0, 원본 그대로). MP3를 받을 때만 불러옵니다 |
 | `omr.js` | 악보 인식 엔진. `engine/src`를 이어 붙여 만든 파일이므로 직접 고치지 않습니다 |
 | `engine/src/` | 엔진 소스 네 토막(전처리 → 기호 찾기 → 악보 엮기 → 내보내는 이름) |
